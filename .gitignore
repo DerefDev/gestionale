@@ -23,3 +23,6 @@ npm-debug.log*
 .vercel
 *.tsbuildinfo
 next-env.d.ts
+
+# asset generato in fase di build da scripts/copy-pdf-worker.js (vedi package.json)
+/public/pdf.worker.min.mjs

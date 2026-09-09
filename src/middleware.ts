@@ -9,8 +9,9 @@ export const config = {
   matcher: [
     /*
      * Applica il middleware a tutte le rotte tranne asset statici,
-     * immagini, manifest e service worker.
+     * immagini, manifest, service worker e il worker OCR di pdfjs-dist
+     * (deve restare raggiungibile anche senza sessione "fresca").
      */
-    '/((?!_next/static|_next/image|favicon.ico|manifest.json|sw.js|icons/).*)',
+    '/((?!_next/static|_next/image|favicon.ico|manifest.json|sw.js|icons/|pdf.worker.min.mjs).*)',
   ],
 };

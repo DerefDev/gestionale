@@ -87,6 +87,17 @@ Il modulo cedolini usa `tesseract.js` (motore OCR compilato in WebAssembly) e
   corregge sempre i valori (netto, ferie, ROL, periodo) prima che qualsiasi dato
   venga inviato a Supabase. Nessun salvataggio automatico "silenzioso".
 
+> **Nota tecnica sul worker di pdfjs-dist**: `pdfjs-dist` esegue il parsing PDF in un
+> web worker dedicato (`pdf.worker.min.mjs`), un vero modulo ESM. Se lo si referenzia
+> con il pattern webpack `new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url)`,
+> Next.js prova a farlo passare dalla pipeline di build (Terser) come script
+> "classico" e la build fallisce su `import`/`export`. Per questo lo script
+> [`scripts/copy-pdf-worker.js`](scripts/copy-pdf-worker.js) copia il file così
+> com'è in `public/pdf.worker.min.mjs` in fase di `postinstall`/`prebuild` (vedi
+> `package.json`), e l'app lo referenzia a runtime con un semplice path statico
+> (`/pdf.worker.min.mjs`), servito da Next.js senza alcuna trasformazione. Il file
+> non va committato (è generato): è già escluso in `.gitignore`.
+
 ### 1.4 Isolamento PROD / TEST
 
 L'app legge la configurazione (URL Supabase, anon key, flag Dev Toolbar) esclusivamente

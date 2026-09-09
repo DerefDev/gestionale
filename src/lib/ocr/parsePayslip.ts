@@ -43,10 +43,14 @@ export async function extractTextFromPdf(
   onProgress?: (progress: number) => void
 ): Promise<string> {
   const pdfjsLib = await import('pdfjs-dist');
-  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.min.mjs',
-    import.meta.url
-  ).toString();
+  // Il worker (pdf.worker.min.mjs) e' servito come asset statico da /public
+  // (copiato li' in fase di build da scripts/copy-pdf-worker.js) invece di
+  // essere referenziato con `new URL(..., import.meta.url)`: quel pattern
+  // farebbe entrare il file .mjs nella pipeline webpack, che tenta di
+  // minificarlo con Terser come script "classico" e fallisce sui suoi
+  // `import`/`export` (e' un vero modulo ESM). Da /public viene servito cosi'
+  // com'e', senza alcuna trasformazione.
+  pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
 
   const buffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
