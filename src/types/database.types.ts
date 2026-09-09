@@ -67,6 +67,12 @@ export interface LeaveBalance {
   rol_balance: number;
 }
 
+export interface AppSettings {
+  id: boolean;
+  owner_registered: boolean;
+  created_at: string;
+}
+
 export interface Database {
   public: {
     Tables: {
@@ -74,6 +80,7 @@ export interface Database {
       transactions: { Row: Transaction; Insert: Partial<Transaction>; Update: Partial<Transaction> };
       payslips: { Row: Payslip; Insert: Partial<Payslip>; Update: Partial<Payslip> };
       subscriptions: { Row: Subscription; Insert: Partial<Subscription>; Update: Partial<Subscription> };
+      app_settings: { Row: AppSettings; Insert: Partial<AppSettings>; Update: Partial<AppSettings> };
     };
     Views: {
       leave_balances: { Row: LeaveBalance };
