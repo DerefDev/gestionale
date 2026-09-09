@@ -73,22 +73,56 @@ export interface AppSettings {
   created_at: string;
 }
 
+// NOTA: ogni tabella/vista include `Relationships: []` anche se qui non
+// modelliamo le foreign key: @supabase/postgrest-js richiede questo campo
+// per soddisfare il vincolo strutturale `GenericTable`/`GenericView`. Se
+// lo si omette, l'inferenza dei tipi generici fallisce silenziosamente e
+// tutte le query su quella tabella collassano a `never` (nessun errore
+// "chiaro" al punto di definizione: l'errore emerge altrove, dove si
+// accede a una proprietà del risultato).
 export interface Database {
   public: {
     Tables: {
-      accounts: { Row: Account; Insert: Partial<Account>; Update: Partial<Account> };
-      transactions: { Row: Transaction; Insert: Partial<Transaction>; Update: Partial<Transaction> };
-      payslips: { Row: Payslip; Insert: Partial<Payslip>; Update: Partial<Payslip> };
-      subscriptions: { Row: Subscription; Insert: Partial<Subscription>; Update: Partial<Subscription> };
-      app_settings: { Row: AppSettings; Insert: Partial<AppSettings>; Update: Partial<AppSettings> };
+      accounts: {
+        Row: Account;
+        Insert: Partial<Account>;
+        Update: Partial<Account>;
+        Relationships: [];
+      };
+      transactions: {
+        Row: Transaction;
+        Insert: Partial<Transaction>;
+        Update: Partial<Transaction>;
+        Relationships: [];
+      };
+      payslips: {
+        Row: Payslip;
+        Insert: Partial<Payslip>;
+        Update: Partial<Payslip>;
+        Relationships: [];
+      };
+      subscriptions: {
+        Row: Subscription;
+        Insert: Partial<Subscription>;
+        Update: Partial<Subscription>;
+        Relationships: [];
+      };
+      app_settings: {
+        Row: AppSettings;
+        Insert: Partial<AppSettings>;
+        Update: Partial<AppSettings>;
+        Relationships: [];
+      };
     };
     Views: {
-      leave_balances: { Row: LeaveBalance };
+      leave_balances: { Row: LeaveBalance; Relationships: [] };
     };
     Functions: {
       rollback_payslip: { Args: { p_payslip_id: string }; Returns: void };
       purge_user_data: { Args: Record<string, never>; Returns: void };
       charge_my_due_subscriptions: { Args: { as_of?: string }; Returns: number };
     };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
   };
 }
