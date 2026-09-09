@@ -36,7 +36,7 @@ export default function ResetPasswordPage() {
 
         {sent ? (
           <p className="text-sm text-positive">
-            Email inviata (se l'indirizzo e' registrato). Controlla la posta in arrivo.
+            Email inviata (se l&apos;indirizzo è registrato). Controlla la posta in arrivo.
           </p>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">

@@ -18,7 +18,7 @@ export default function SubscriptionsPage() {
         <h1 className="text-xl font-semibold">Abbonamenti</h1>
         <p className="text-sm opacity-60 -mt-4">
           Gli addebiti attivi vengono processati automaticamente ogni notte alle 00:05 da uno
-          Stored Procedure PL/pgSQL schedulato con pg_cron. La disattivazione e' un soft delete
+          Stored Procedure PL/pgSQL schedulato con pg_cron. La disattivazione è un soft delete
           (<code>is_active = false</code>): lo storico resta disponibile per l&apos;analisi.
         </p>
         <SubscriptionsPanel subscriptions={subscriptions} accounts={accounts} now={now} onChanged={refresh} />

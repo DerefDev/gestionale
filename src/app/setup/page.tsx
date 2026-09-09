@@ -76,7 +76,7 @@ export default function SetupPage() {
       <div className="card w-full max-w-sm">
         <h1 className="text-lg font-semibold mb-1">Configurazione iniziale</h1>
         <p className="text-sm opacity-70 mb-4">
-          Nessun proprietario registrato su questo database. Crea il tuo account: sara' l'unico
+          Nessun proprietario registrato su questo database. Crea il tuo account: sarà l&apos;unico
           utente ammesso.
         </p>
 
