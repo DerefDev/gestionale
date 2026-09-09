@@ -1,0 +1,383 @@
+# Gestionale Personale Avanzato (Finanza + HR)
+
+Applicazione web cross-platform (mobile/desktop, installabile come PWA) per la gestione
+personale di finanza e dati HR (cedolini, ferie, ROL), pensata per un **singolo
+proprietario**, con architettura **100% serverless**: nessun backend proprio, solo
+frontend Next.js + database/auth Supabase, distribuibile gratuitamente su Vercel.
+
+Stack: **Next.js 14 (App Router, TypeScript) · Supabase (Postgres + Auth + RLS) ·
+Tailwind CSS · Chart.js · tesseract.js + pdfjs-dist (OCR client-side) · date-holidays ·
+PWA**.
+
+---
+
+## Indice
+
+1. [Architettura del progetto](#1-architettura-del-progetto)
+2. [Guida passo-passo Supabase (PROD e TEST)](#2-guida-passo-passo-supabase-prod-e-test)
+3. [Guida al deploy su Vercel & Git](#3-guida-al-deploy-su-vercel--git)
+4. [Guida alle funzionalità avanzate](#4-guida-alle-funzionalità-avanzate)
+5. [Struttura del codice](#5-struttura-del-codice)
+6. [Sviluppo locale](#6-sviluppo-locale)
+7. [Parametri CCNL e disclaimer](#7-parametri-ccnl-e-disclaimer)
+
+---
+
+## 1. Architettura del progetto
+
+### 1.1 Panoramica Serverless
+
+```
+┌──────────────────────────────┐        ┌──────────────────────────────────┐
+│   Browser (client)           │        │   Supabase (progetto PROD)        │
+│                               │  HTTPS │                                    │
+│  Next.js (React, App Router) │◄──────►│  • Postgres (accounts, transactions,│
+│  - UI (Tailwind, Chart.js)   │  REST/ │    payslips, subscriptions)         │
+│  - Auth client (@supabase/ssr)│ RPC   │  • Row Level Security (RLS)         │
+│  - OCR client-side            │        │  • Stored Procedures PL/pgSQL       │
+│    (tesseract.js, pdfjs-dist) │        │  • pg_cron (job notturno abbonamenti)│
+│  - Service Worker (PWA)       │        │  • Supabase Auth (email+password)   │
+└──────────────────────────────┘        └──────────────────────────────────┘
+        ▲
+        │ deploy statico + funzioni edge (middleware sessione)
+        │
+┌──────────────────────────────┐        ┌──────────────────────────────────┐
+│   Vercel (hosting gratuito)   │        │   Supabase (progetto TEST/staging)│
+│  - ramo `main`  → Production  │        │   (istanza fisicamente separata,  │
+│  - ramo `staging` → Preview   │        │    proprie chiavi API)            │
+└──────────────────────────────┘        └──────────────────────────────────┘
+```
+
+Non esiste alcun server applicativo proprietario: Next.js viene compilato ed eseguito
+come funzioni serverless/edge di Vercel (solo per il middleware di sessione — nessuna
+`app/api/*` custom è necessaria), mentre **tutta la logica di dominio "pesante" vive nel
+database** sotto forma di Stored Procedure PL/pgSQL (rollback cedolino, reset dati,
+addebito abbonamenti), eseguite direttamente da Postgres o schedulate da `pg_cron`.
+
+### 1.2 Flusso dei dati
+
+1. L'utente si autentica con Supabase Auth (email + password). La sessione viene
+   salvata in cookie httpOnly gestiti da `@supabase/ssr` e rinfrescata automaticamente
+   dal middleware (`src/middleware.ts`) ad ogni richiesta.
+2. Ogni lettura/scrittura verso Postgres passa dal client Supabase (`anon key`
+   pubblica) **ma è filtrata da Row Level Security**: una riga è visibile/scrivibile
+   solo se `user_id = auth.uid()`. Anche se le chiavi pubbliche finissero nel bundle
+   JS (è normale, sono progettate per esserlo), un utente non autenticato o loggato
+   con un account diverso non può leggere dati altrui.
+3. Le operazioni "delicate" (rollback cedolino, reset totale, addebito abbonamenti)
+   sono implementate come **funzioni Postgres** (`supabase.rpc(...)`), non come
+   logica sparsa lato client: questo garantisce atomicità (o l'intera operazione
+   riesce, o fallisce senza lasciare stati intermedi) e centralizza le regole di
+   sicurezza in un unico posto (vedi `supabase/schema.sql`).
+
+### 1.3 Privacy dell'OCR (client-side, "privacy first")
+
+Il modulo cedolini usa `tesseract.js` (motore OCR compilato in WebAssembly) e
+`pdfjs-dist` (parsing PDF) **eseguiti interamente nel browser dell'utente**
+(`src/lib/ocr/parsePayslip.ts`):
+
+- Una foto/scansione del cedolino non viene **mai** caricata su un server: il
+  riconoscimento testo avviene in un web worker locale.
+- Un PDF "digitale" (testo selezionabile) viene letto direttamente con `pdfjs-dist`
+  senza alcun OCR. Se il testo estratto è troppo corto (PDF scansionato come
+  immagine), l'app esegue automaticamente il fallback: ogni pagina viene renderizzata
+  su un `<canvas>` locale e passata a `tesseract.js`.
+- Il testo estratto viene analizzato con euristiche a espressioni regolari
+  (`parsePayslipText`) per pre-compilare un **form di conferma**: l'utente verifica e
+  corregge sempre i valori (netto, ferie, ROL, periodo) prima che qualsiasi dato
+  venga inviato a Supabase. Nessun salvataggio automatico "silenzioso".
+
+### 1.4 Isolamento PROD / TEST
+
+L'app legge la configurazione (URL Supabase, anon key, flag Dev Toolbar) esclusivamente
+da variabili d'ambiente `NEXT_PUBLIC_*`, mai da valori hardcoded. Creando due progetti
+Supabase distinti e due file `.env` distinti (vedi sezioni 2 e 3), Produzione e Test
+non condividono **mai** dati, chiavi API o sessioni di autenticazione.
+
+---
+
+## 2. Guida passo-passo Supabase (PROD e TEST)
+
+Ripeti questi passaggi **due volte**: una per il progetto di Produzione, una per il
+progetto di Test. Non riutilizzare mai lo stesso progetto per entrambi gli scopi.
+
+### 2.1 Creazione dei progetti
+
+1. Vai su [supabase.com/dashboard](https://supabase.com/dashboard) e accedi.
+2. Click su **New Project**.
+3. Assegna un nome chiaro per distinguerli, es. `gestionale-prod` e `gestionale-test`.
+4. Scegli una password del database sicura (salvala in un password manager) e la
+   region più vicina a te.
+5. Attendi il provisioning (1-2 minuti).
+
+Ripeti per il secondo progetto.
+
+### 2.2 Esecuzione dello schema SQL
+
+Per **ciascuno** dei due progetti:
+
+1. Nel menu laterale, apri **SQL Editor**.
+2. Click su **New query**.
+3. Copia-incolla l'intero contenuto del file [`supabase/schema.sql`](supabase/schema.sql)
+   di questo repository.
+4. Click **Run**.
+5. Verifica che non ci siano errori. Lo script crea: tabelle (`accounts`,
+   `transactions`, `payslips`, `subscriptions`, `app_settings`), la vista
+   `leave_balances`, tutte le policy RLS, i trigger di saldo conto, le Stored
+   Procedure (`rollback_payslip`, `purge_user_data`, `charge_all_due_subscriptions`,
+   `charge_my_due_subscriptions`) e il job `pg_cron` notturno.
+
+> **Se `create extension pg_cron` fallisce con "permission denied"**: vai su
+> **Database → Extensions** nella dashboard, cerca `pg_cron` e abilitala dalla UI,
+> poi ri-esegui l'intero script SQL (è idempotente, puoi rilanciarlo senza problemi).
+
+### 2.3 Configurazione Auth
+
+1. Vai su **Authentication → Providers** e assicurati che **Email** sia abilitato.
+2. Vai su **Authentication → URL Configuration** e imposta:
+   - **Site URL**: l'URL Vercel del progetto (es. `https://gestionale-tuonome.vercel.app`
+     per PROD, `https://gestionale-tuonome-staging.vercel.app` per TEST).
+   - **Redirect URLs**: aggiungi anche `http://localhost:3000/*` per lo sviluppo locale
+     e l'URL `/update-password` del tuo dominio (necessario per il link di reset
+     password).
+3. (Consigliato, dopo aver creato il tuo account proprietario) Vai su
+   **Authentication → Settings** e disattiva **"Allow new users to sign up"** per
+   impedire registrazioni successive: l'app è pensata per un singolo proprietario e la
+   pagina `/setup` mostra comunque il form di registrazione solo se nessun utente è
+   ancora presente, ma disabilitare i signup lato Supabase aggiunge un livello di
+   sicurezza in più.
+
+### 2.4 Recupero delle chiavi API
+
+1. Vai su **Project Settings → API**.
+2. Copia:
+   - **Project URL** → variabile `NEXT_PUBLIC_SUPABASE_URL`
+   - **anon public key** → variabile `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+3. **Non copiare mai la `service_role` key in questo progetto**: l'app è
+   volutamente 100% client-side e usa solo la chiave pubblica anon, protetta da RLS.
+
+Incolla questi valori nei rispettivi file locali (copiati dai template):
+
+```bash
+cp .env.production.example .env.production   # per il progetto PROD
+cp .env.development.example .env.development  # per il progetto TEST
+```
+
+---
+
+## 3. Guida al deploy su Vercel & Git
+
+### 3.1 Setup dei rami Git
+
+```bash
+git init
+git add .
+git commit -m "Initial commit"
+git branch -M main
+git checkout -b staging
+git checkout main
+git remote add origin <URL-DEL-TUO-REPO>
+git push -u origin main
+git push -u origin staging
+```
+
+- `main` → ambiente di **Produzione**
+- `staging` → ambiente di **Test**
+
+### 3.2 Import del progetto su Vercel
+
+1. Vai su [vercel.com/new](https://vercel.com/new) e importa il repository.
+2. Nella configurazione build, lascia i default (Vercel rileva Next.js
+   automaticamente: `next build`, output directory gestita da Vercel).
+3. **Production Branch**: imposta `main` in **Settings → Git**.
+
+### 3.3 Variabili d'ambiente su Vercel
+
+Vai su **Settings → Environment Variables** e aggiungi, **per ciascun ambiente**:
+
+| Variabile | Ambiente Vercel | Valore |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Production | URL del progetto Supabase **PROD** |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Production | anon key del progetto Supabase **PROD** |
+| `NEXT_PUBLIC_APP_ENV` | Production | `production` |
+| `NEXT_PUBLIC_ENABLE_TEST_MODE` | Production | `false` |
+| `NEXT_PUBLIC_SUPABASE_URL` | Preview (branch `staging`) | URL del progetto Supabase **TEST** |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Preview (branch `staging`) | anon key del progetto Supabase **TEST** |
+| `NEXT_PUBLIC_APP_ENV` | Preview (branch `staging`) | `test` |
+| `NEXT_PUBLIC_ENABLE_TEST_MODE` | Preview (branch `staging`) | `true` |
+
+Vercel permette di scoping delle env var per "Production" / "Preview" / "Development":
+quando aggiungi ciascuna variabile, seleziona l'ambiente corretto e, per il valore
+Preview, usa **"Add for specific branches"** selezionando `staging` così le Preview di
+altri branch/PR non ricevono per errore le chiavi di test.
+
+### 3.4 Deploy
+
+- Ogni push su `main` genera automaticamente un deploy di **Produzione**
+  (`https://<progetto>.vercel.app`).
+- Ogni push su `staging` genera un deploy **Preview** dedicato
+  (`https://<progetto>-git-staging-<team>.vercel.app`), con la Dev Toolbar attiva e
+  puntato al database di Test.
+
+### 3.5 Primo accesso
+
+Apri l'URL di produzione (o di staging): poiché il database è vuoto, l'app mostra
+automaticamente la schermata `/setup` per creare l'unico account proprietario.
+Accessi successivi mostreranno solo il form `/login`.
+
+---
+
+## 4. Guida alle funzionalità avanzate
+
+### 4.1 Dev Toolbar & Time-Travel (solo ambiente TEST)
+
+Quando `NEXT_PUBLIC_ENABLE_TEST_MODE=true`, in basso a destra compare un pannello
+"DEV TOOLBAR":
+
+- **Data Simulata (Time-Travel)**: seleziona una data futura (o passata) per
+  sovrascrivere la data "corrente" dell'app in tutti i calcoli lato client
+  (proiezioni ferie/ROL nella pagina Cedolini, calcolo del prossimo addebito
+  abbonamento). La data simulata è salvata in `localStorage` e persiste tra i
+  refresh, finché non la resetti (campo vuoto).
+- **Simula Addebito Abbonamenti**: invoca la funzione Postgres
+  `charge_my_due_subscriptions(as_of)` passando la data simulata, così puoi
+  verificare che l'automazione notturna produca le transazioni attese senza
+  aspettare la mezzanotte. Questa funzione opera **solo** sui tuoi abbonamenti
+  (RLS + `SECURITY INVOKER`): è sicura da esporre al client. Il job reale
+  schedulato da `pg_cron` (`charge_all_due_subscriptions`) invece non è invocabile
+  dal client per nessun motivo (permessi `EXECUTE` revocati a `authenticated`/`anon`).
+- **Inietta Cedolino Demo**: ti porta sulla pagina "Cedolini & Ferie" e pre-compila
+  il form di conferma con i dati del cedolino dimostrativo del Terziario (Netto
+  1.800€, Ferie +2,16 gg, ROL +5,33 h) — utile per testare rapidamente il flusso
+  completo senza caricare un file reale.
+
+La Dev Toolbar **non viene mai renderizzata in Produzione**: è condizionata
+interamente da `NEXT_PUBLIC_ENABLE_TEST_MODE`, che nel `.env.production` è impostato
+staticamente a `false`.
+
+### 4.2 Rollback dei cedolini
+
+Ogni cedolino registrato è collegato 1:1 a una transazione di accredito stipendio
+(`payslips.transaction_id → transactions.id`). Cliccando "rollback" nello storico
+cedolini, l'app invoca la funzione Postgres `rollback_payslip(p_payslip_id)`, che in
+un'unica operazione:
+
+1. Verifica che il cedolino appartenga all'utente autenticato (altrimenti errore).
+2. Elimina la riga `payslips`.
+3. Elimina la transazione di accredito collegata.
+
+Il saldo ferie/ROL (vista `leave_balances`, somma di tutti i `ferie_accrued`/
+`rol_accrued` dei cedolini registrati) si ricalcola automaticamente perché è una
+vista, non un contatore denormalizzato: appena il cedolino sparisce, sparisce anche
+il suo contributo al saldo.
+
+### 4.3 Reset totale del database (sicuro)
+
+In **Impostazioni → Zona pericolosa**, il pulsante rosso "RESET TOTALE DATABASE" apre
+un modal che richiede di digitare esattamente `CANCELLA TUTTO` prima di abilitare la
+conferma. Alla conferma, l'app chiama la funzione Postgres `purge_user_data()`, che
+cancella (in ordine sicuro rispetto ai vincoli di chiave esterna) tutti i cedolini, gli
+abbonamenti, le transazioni e i conti dell'utente corrente. **L'account di login
+(email/password) non viene toccato**: puoi continuare a usare l'app da zero.
+
+Questa funzione è disponibile sia in Produzione sia in Test, proprio per permetterti
+di ripulire i dati di prova senza dover ricreare l'intero progetto Supabase.
+
+### 4.4 Automazione notturna abbonamenti
+
+Il job `pg_cron` `nightly-subscription-charge` esegue ogni notte alle **00:05**
+(fuso orario del server Postgres, tipicamente UTC) la funzione
+`charge_all_due_subscriptions(current_date)`, che per **ogni utente** e per ogni
+abbonamento attivo con `next_charge_date <= oggi`:
+
+1. Crea una transazione di spesa (`type = 'expense'`, `source = 'subscription'`).
+2. Avanza `next_charge_date` di un mese (mantenendo il giorno di fatturazione
+   originale), gestendo correttamente eventuali periodi di inattività del cron.
+
+Puoi verificare lo storico di esecuzione con:
+
+```sql
+select * from cron.job_run_details order by start_time desc limit 20;
+```
+
+### 4.5 Soft delete abbonamenti
+
+Disattivare un abbonamento (pulsante "disattiva" nella pagina Abbonamenti) imposta
+`is_active = false` senza eliminare la riga: lo storico degli addebiti passati resta
+intatto per i grafici di analytics, e l'automazione notturna lo ignora finché non
+viene riattivato.
+
+---
+
+## 5. Struttura del codice
+
+```
+gestionale-personale/
+├── src/
+│   ├── app/                      # Route Next.js (App Router)
+│   │   ├── page.tsx               # Dashboard
+│   │   ├── login/, setup/         # Autenticazione
+│   │   ├── reset-password/, update-password/
+│   │   ├── payslips/              # Modulo Cedolino, Ferie & ROL
+│   │   ├── finance/               # Modulo Finanza (conti, transazioni, grafici)
+│   │   ├── subscriptions/         # Modulo Abbonamenti
+│   │   └── settings/              # Impostazioni + Reset dati
+│   ├── components/                # Componenti UI riutilizzabili
+│   ├── context/                   # ThemeProvider, AuthProvider, SimulatedDateProvider
+│   ├── lib/
+│   │   ├── supabase/               # Client Supabase (browser/server/middleware)
+│   │   ├── hr/ccnlTerziario.ts     # Parametri e calcoli CCNL Terziario
+│   │   ├── ocr/parsePayslip.ts     # OCR client-side (tesseract.js + pdfjs-dist)
+│   │   └── hooks/                  # Hook dati (useAccounts, useTransactions, ...)
+│   ├── types/database.types.ts    # Tipi TypeScript allineati a schema.sql
+│   └── middleware.ts              # Protezione rotte + refresh sessione
+├── supabase/schema.sql            # Schema completo: tabelle, RLS, funzioni, cron
+├── public/                        # manifest.json, service worker, icone PWA
+├── .env.production.example
+└── .env.development.example
+```
+
+---
+
+## 6. Sviluppo locale
+
+```bash
+npm install
+cp .env.development.example .env.development
+# modifica .env.development con le chiavi del tuo progetto Supabase di TEST
+npm run dev
+```
+
+Apri [http://localhost:3000](http://localhost:3000). Al primo avvio (nessun utente nel
+database di test) vedrai la schermata di configurazione iniziale.
+
+```bash
+npm run build     # build di produzione
+npm run typecheck # controllo TypeScript
+npm run lint      # ESLint
+```
+
+---
+
+## 7. Parametri CCNL e disclaimer
+
+I calcoli di maturazione ferie/ROL (`src/lib/hr/ccnlTerziario.ts`) usano i seguenti
+parametri, coerenti con l'uso più comune nei cedolini del **CCNL Terziario,
+Distribuzione e Servizi** (tempo indeterminato, 14 mensilità):
+
+- **Ferie**: 26 giorni lavorativi annui → maturazione mensile ≈ **2,16 giorni**
+  (26 / 12).
+- **ROL + Ex-Festività**: 64 ore annue cumulate → maturazione mensile ≈ **5,33 ore**
+  (64 / 12).
+
+⚠️ **I CCNL di categoria fissano un monte ore/giorni annuo, ma il valore esatto può
+variare** in base al livello di inquadramento, alla contrattazione integrativa
+aziendale e agli accordi di secondo livello. Verifica sempre questi valori contro il
+CCNL/cedolino reale della tua azienda. Se necessario, modifica **solo** le costanti
+in `CCNL_TERZIARIO` (`src/lib/hr/ccnlTerziario.ts`): tutto il resto dell'app le
+consuma senza bisogno di altre modifiche.
+
+L'estrazione OCR dei cedolini è euristica (basata su pattern regex comuni ai
+software paghe italiani) e va sempre verificata/corretta nel form di conferma prima
+del salvataggio: software paghe diversi (Zucchetti, TeamSystem, ADP, Inaz, ecc.)
+formattano i cedolini in modo differente.

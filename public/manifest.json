@@ -1,0 +1,24 @@
+{
+  "name": "Gestionale Personale - Finanza & HR",
+  "short_name": "Gestionale",
+  "description": "Gestionale personale per finanza, cedolini, ferie e ROL (CCNL Terziario)",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0EA5E9",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

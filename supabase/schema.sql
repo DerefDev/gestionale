@@ -1,0 +1,395 @@
+-- ============================================================================
+-- Gestionale Personale Avanzato (Finanza + HR) - Schema Supabase (PostgreSQL)
+-- ============================================================================
+-- Esegui questo intero script UNA VOLTA per ogni progetto Supabase (uno per
+-- PROD, uno per TEST) nell'SQL Editor della dashboard. Lo script e'
+-- idempotente dove possibile (IF NOT EXISTS) cosi' puoi ri-eseguirlo senza
+-- rischi in caso di errori parziali.
+--
+-- Modello di sicurezza: single-owner app. Ogni riga porta user_id
+-- REFERENCES auth.users(id) e Row Level Security impone che un utente possa
+-- leggere/scrivere SOLO le proprie righe (auth.uid() = user_id). Anche se in
+-- teoria un solo utente usera' l'app, l'RLS resta attiva a difesa in
+-- profondita' (es. se in futuro registri piu' proprietari).
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------
+-- 0. ESTENSIONI
+-- ------------------------------------------------------------------
+create extension if not exists pgcrypto;      -- gen_random_uuid()
+create extension if not exists pg_cron;       -- job schedulati (addebito abbonamenti notturno)
+-- Se il comando sopra fallisce con "permission denied": vai su
+-- Supabase Dashboard -> Database -> Extensions -> abilita "pg_cron" dalla UI,
+-- poi ri-esegui questo intero script.
+
+
+-- ------------------------------------------------------------------
+-- 1. STATO APP (rileva il "primo avvio" per mostrare Setup vs Login)
+-- ------------------------------------------------------------------
+-- Riga singola (id boolean con check id = true forza al massimo 1 riga).
+-- Leggibile da chiunque (anche anonimo, pre-login) SOLO per sapere se un
+-- proprietario e' gia' registrato: non contiene dati personali.
+create table if not exists public.app_settings (
+  id boolean primary key default true check (id),
+  owner_registered boolean not null default false,
+  created_at timestamptz not null default now()
+);
+insert into public.app_settings (id, owner_registered) values (true, false) on conflict (id) do nothing;
+
+alter table public.app_settings enable row level security;
+drop policy if exists "app_settings_select_anyone" on public.app_settings;
+create policy "app_settings_select_anyone" on public.app_settings for select using (true);
+
+-- Trigger: al primo (e unico) signUp via Supabase Auth, marca l'owner come
+-- registrato. security definer perche' deve scrivere su app_settings mentre
+-- l'utente non ha ancora una sessione RLS-friendly durante il signUp stesso.
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.app_settings set owner_registered = true where id = true;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+
+-- ------------------------------------------------------------------
+-- 2. TABELLE
+-- ------------------------------------------------------------------
+
+create table if not exists public.accounts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  type text not null default 'checking' check (type in ('checking', 'savings', 'cash', 'other')),
+  currency text not null default 'EUR',
+  opening_balance numeric(12,2) not null default 0,
+  current_balance numeric(12,2) not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.transactions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  type text not null check (type in ('income', 'expense')),
+  amount numeric(12,2) not null check (amount > 0),
+  category text not null default 'altro',
+  description text,
+  occurred_on date not null default current_date,
+  source text not null default 'manual' check (source in ('manual', 'payslip', 'subscription')),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.payslips (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  period_year int not null check (period_year between 2000 and 2100),
+  period_month int not null check (period_month between 1 and 12),
+  gross numeric(12,2),
+  net numeric(12,2) not null check (net >= 0),
+  mensilita smallint not null default 14,
+  ferie_accrued numeric(6,2) not null default 0,
+  rol_accrued numeric(6,2) not null default 0,
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  transaction_id uuid references public.transactions(id) on delete set null,
+  raw_ocr_text text,
+  notes text,
+  created_at timestamptz not null default now(),
+  unique (user_id, period_year, period_month)
+);
+
+create table if not exists public.subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  amount numeric(12,2) not null check (amount > 0),
+  category text not null default 'abbonamenti',
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  billing_day smallint not null check (billing_day between 1 and 28),
+  is_active boolean not null default true,
+  next_charge_date date not null,
+  last_charged_at date,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_transactions_user on public.transactions(user_id, occurred_on desc);
+create index if not exists idx_transactions_account on public.transactions(account_id);
+create index if not exists idx_payslips_user on public.payslips(user_id, period_year, period_month);
+create index if not exists idx_subscriptions_user on public.subscriptions(user_id);
+create index if not exists idx_subscriptions_due on public.subscriptions(next_charge_date) where is_active;
+
+
+-- ------------------------------------------------------------------
+-- 3. VISTA SALDI FERIE/ROL
+-- ------------------------------------------------------------------
+-- security_invoker: la vista applica l'RLS della tabella sottostante rispetto
+-- all'utente che la interroga (richiede Postgres 15+, standard su Supabase).
+create or replace view public.leave_balances
+  with (security_invoker = true) as
+select
+  user_id,
+  coalesce(sum(ferie_accrued), 0)::numeric(8,2) as ferie_balance,
+  coalesce(sum(rol_accrued), 0)::numeric(8,2) as rol_balance
+from public.payslips
+group by user_id;
+
+
+-- ------------------------------------------------------------------
+-- 4. ROW LEVEL SECURITY
+-- ------------------------------------------------------------------
+alter table public.accounts enable row level security;
+alter table public.transactions enable row level security;
+alter table public.payslips enable row level security;
+alter table public.subscriptions enable row level security;
+
+drop policy if exists "accounts_select_own" on public.accounts;
+drop policy if exists "accounts_insert_own" on public.accounts;
+drop policy if exists "accounts_update_own" on public.accounts;
+drop policy if exists "accounts_delete_own" on public.accounts;
+create policy "accounts_select_own" on public.accounts for select using (auth.uid() = user_id);
+create policy "accounts_insert_own" on public.accounts for insert with check (auth.uid() = user_id);
+create policy "accounts_update_own" on public.accounts for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "accounts_delete_own" on public.accounts for delete using (auth.uid() = user_id);
+
+drop policy if exists "transactions_select_own" on public.transactions;
+drop policy if exists "transactions_insert_own" on public.transactions;
+drop policy if exists "transactions_update_own" on public.transactions;
+drop policy if exists "transactions_delete_own" on public.transactions;
+create policy "transactions_select_own" on public.transactions for select using (auth.uid() = user_id);
+create policy "transactions_insert_own" on public.transactions for insert with check (auth.uid() = user_id);
+create policy "transactions_update_own" on public.transactions for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "transactions_delete_own" on public.transactions for delete using (auth.uid() = user_id);
+
+drop policy if exists "payslips_select_own" on public.payslips;
+drop policy if exists "payslips_insert_own" on public.payslips;
+drop policy if exists "payslips_update_own" on public.payslips;
+drop policy if exists "payslips_delete_own" on public.payslips;
+create policy "payslips_select_own" on public.payslips for select using (auth.uid() = user_id);
+create policy "payslips_insert_own" on public.payslips for insert with check (auth.uid() = user_id);
+create policy "payslips_update_own" on public.payslips for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "payslips_delete_own" on public.payslips for delete using (auth.uid() = user_id);
+
+drop policy if exists "subscriptions_select_own" on public.subscriptions;
+drop policy if exists "subscriptions_insert_own" on public.subscriptions;
+drop policy if exists "subscriptions_update_own" on public.subscriptions;
+drop policy if exists "subscriptions_delete_own" on public.subscriptions;
+create policy "subscriptions_select_own" on public.subscriptions for select using (auth.uid() = user_id);
+create policy "subscriptions_insert_own" on public.subscriptions for insert with check (auth.uid() = user_id);
+create policy "subscriptions_update_own" on public.subscriptions for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "subscriptions_delete_own" on public.subscriptions for delete using (auth.uid() = user_id);
+
+
+-- ------------------------------------------------------------------
+-- 5. TRIGGER: mantieni accounts.current_balance sincronizzato
+-- ------------------------------------------------------------------
+create or replace function public.recalc_account_balance(p_account_id uuid)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  update public.accounts a
+  set current_balance = a.opening_balance + coalesce((
+    select sum(case when t.type = 'income' then t.amount else -t.amount end)
+    from public.transactions t
+    where t.account_id = a.id
+  ), 0)
+  where a.id = p_account_id;
+end;
+$$;
+
+create or replace function public.trg_transactions_balance()
+returns trigger
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  if (tg_op = 'DELETE') then
+    perform public.recalc_account_balance(old.account_id);
+    return old;
+  end if;
+
+  perform public.recalc_account_balance(new.account_id);
+  if (tg_op = 'UPDATE' and old.account_id <> new.account_id) then
+    perform public.recalc_account_balance(old.account_id);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_transactions_balance_iud on public.transactions;
+create trigger trg_transactions_balance_iud
+  after insert or update or delete on public.transactions
+  for each row execute function public.trg_transactions_balance();
+
+
+-- ------------------------------------------------------------------
+-- 6. FUNZIONE: Rollback cedolino (elimina cedolino + transazione collegata)
+-- ------------------------------------------------------------------
+-- SECURITY INVOKER: gira con i permessi dell'utente chiamante, quindi le
+-- policy RLS di riga sopra si applicano normalmente (non puo' toccare
+-- cedolini di altri utenti).
+create or replace function public.rollback_payslip(p_payslip_id uuid)
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_transaction_id uuid;
+begin
+  select transaction_id into v_transaction_id
+  from public.payslips
+  where id = p_payslip_id and user_id = auth.uid();
+
+  if not found then
+    raise exception 'Cedolino non trovato o non appartenente all''utente corrente';
+  end if;
+
+  delete from public.payslips where id = p_payslip_id and user_id = auth.uid();
+
+  if v_transaction_id is not null then
+    delete from public.transactions where id = v_transaction_id and user_id = auth.uid();
+  end if;
+end;
+$$;
+
+grant execute on function public.rollback_payslip(uuid) to authenticated;
+
+
+-- ------------------------------------------------------------------
+-- 7. FUNZIONE: Reset totale dati utente (RESET TOTALE DATABASE)
+-- ------------------------------------------------------------------
+create or replace function public.purge_user_data()
+returns void
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  delete from public.payslips where user_id = auth.uid();
+  delete from public.subscriptions where user_id = auth.uid();
+  delete from public.transactions where user_id = auth.uid();
+  delete from public.accounts where user_id = auth.uid();
+end;
+$$;
+
+grant execute on function public.purge_user_data() to authenticated;
+
+
+-- ------------------------------------------------------------------
+-- 8. ADDEBITO ABBONAMENTI (automazione notturna + simulazione da Dev Toolbar)
+-- ------------------------------------------------------------------
+-- Funzione interna condivisa: addebita gli abbonamenti attivi e scaduti di
+-- UN utente specifico, alla data "as_of". Avanza next_charge_date di 1 mese
+-- (mantenendo il giorno di fatturazione originale) fino a quando non supera
+-- as_of, per gestire correttamente eventuali periodi di inattivita' del cron.
+create or replace function public._charge_subscriptions_for_user(p_user_id uuid, p_as_of date)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_sub record;
+  v_new_account_id uuid;
+  v_charged_count int := 0;
+  v_next date;
+begin
+  for v_sub in
+    select * from public.subscriptions
+    where user_id = p_user_id and is_active = true and next_charge_date <= p_as_of
+    for update
+  loop
+    insert into public.transactions (user_id, account_id, type, amount, category, description, occurred_on, source)
+    values (v_sub.user_id, v_sub.account_id, 'expense', v_sub.amount, v_sub.category,
+            'Addebito automatico abbonamento: ' || v_sub.name, v_sub.next_charge_date, 'subscription');
+
+    v_next := v_sub.next_charge_date;
+    while v_next <= p_as_of loop
+      v_next := (v_next + interval '1 month')::date;
+    end loop;
+
+    update public.subscriptions
+    set next_charge_date = v_next, last_charged_at = p_as_of
+    where id = v_sub.id;
+
+    v_charged_count := v_charged_count + 1;
+  end loop;
+
+  return v_charged_count;
+end;
+$$;
+
+-- Versione "tutti gli utenti", SECURITY DEFINER: eseguita SOLO dal job
+-- pg_cron (come proprietario del database). Non e' concedibile ai ruoli
+-- client per evitare che un utente autenticato possa forzare addebiti su
+-- account di altri utenti.
+create or replace function public.charge_all_due_subscriptions(as_of date default current_date)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user record;
+  v_total int := 0;
+begin
+  for v_user in select distinct user_id from public.subscriptions where is_active = true loop
+    v_total := v_total + public._charge_subscriptions_for_user(v_user.user_id, as_of);
+  end loop;
+  return v_total;
+end;
+$$;
+
+revoke execute on function public.charge_all_due_subscriptions(date) from public, authenticated, anon;
+
+-- Versione "solo i miei abbonamenti", SECURITY INVOKER: usata dal pulsante
+-- "Simula Addebito Abbonamenti" della Dev Toolbar. Opera esclusivamente sugli
+-- abbonamenti dell'utente autenticato (auth.uid()), quindi e' sicura da
+-- esporre al client.
+create or replace function public.charge_my_due_subscriptions(as_of date default current_date)
+returns int
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  return public._charge_subscriptions_for_user(auth.uid(), as_of);
+end;
+$$;
+
+grant execute on function public.charge_my_due_subscriptions(date) to authenticated;
+
+
+-- ------------------------------------------------------------------
+-- 9. PG_CRON: addebito automatico ogni notte alle 00:05
+-- ------------------------------------------------------------------
+select cron.unschedule(jobid) from cron.job where jobname = 'nightly-subscription-charge';
+
+select cron.schedule(
+  'nightly-subscription-charge',
+  '5 0 * * *',
+  $$select public.charge_all_due_subscriptions(current_date);$$
+);
+
+-- Verifica lo storico delle esecuzioni con:
+--   select * from cron.job_run_details order by start_time desc limit 20;
+
+
+-- ============================================================================
+-- FINE SCRIPT. Vedi README.md per la procedura di deploy Vercel e la guida
+-- passo-passo alla creazione dei due progetti Supabase (PROD/TEST).
+-- ============================================================================
