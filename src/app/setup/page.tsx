@@ -19,7 +19,7 @@ export default function SetupPage() {
     const supabase = createClient();
     supabase
       .from('app_settings')
-      .select('owner_registered')
+      .select('*')
       .eq('id', true)
       .single()
       .then(({ data }) => {

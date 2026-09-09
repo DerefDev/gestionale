@@ -17,7 +17,7 @@ export default function LoginPage() {
     const supabase = createClient();
     supabase
       .from('app_settings')
-      .select('owner_registered')
+      .select('*')
       .eq('id', true)
       .single()
       .then(({ data }) => setOwnerRegistered(Boolean(data?.owner_registered)));
