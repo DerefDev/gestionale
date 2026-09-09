@@ -1,12 +1,22 @@
 // Tipi TypeScript allineati manualmente allo schema definito in supabase/schema.sql.
 // Se modifichi lo schema SQL, aggiorna anche questo file (o rigeneralo con
 // `supabase gen types typescript`).
+//
+// IMPORTANTE: le shape di riga qui sotto usano `type` (alias) e NON
+// `interface`. @supabase/postgrest-js verifica strutturalmente ogni `Row`
+// contro `Record<string, unknown>`; una `interface` NON viene mai considerata
+// assegnabile a un tipo con index signature (le interfacce non ricevono mai
+// una index signature implicita), mentre un `type` alias con la stessa forma
+// sì. Con `interface` qui, ogni query Supabase tipizzata collassa
+// silenziosamente a `never` (nessun errore nel punto sbagliato: l'errore
+// emerge altrove, dove si usa il risultato). Non convertire questi `type` in
+// `interface`.
 
 export type AccountType = 'checking' | 'savings' | 'cash' | 'other';
 export type TransactionType = 'income' | 'expense';
 export type TransactionSource = 'manual' | 'payslip' | 'subscription';
 
-export interface Account {
+export type Account = {
   id: string;
   user_id: string;
   name: string;
@@ -15,9 +25,9 @@ export interface Account {
   opening_balance: number;
   current_balance: number;
   created_at: string;
-}
+};
 
-export interface Transaction {
+export type Transaction = {
   id: string;
   user_id: string;
   account_id: string;
@@ -28,9 +38,9 @@ export interface Transaction {
   occurred_on: string; // date ISO
   source: TransactionSource;
   created_at: string;
-}
+};
 
-export interface Payslip {
+export type Payslip = {
   id: string;
   user_id: string;
   period_year: number;
@@ -45,9 +55,9 @@ export interface Payslip {
   raw_ocr_text: string | null;
   notes: string | null;
   created_at: string;
-}
+};
 
-export interface Subscription {
+export type Subscription = {
   id: string;
   user_id: string;
   name: string;
@@ -59,28 +69,24 @@ export interface Subscription {
   next_charge_date: string;
   last_charged_at: string | null;
   created_at: string;
-}
+};
 
-export interface LeaveBalance {
+export type LeaveBalance = {
   user_id: string;
   ferie_balance: number;
   rol_balance: number;
-}
+};
 
-export interface AppSettings {
+export type AppSettings = {
   id: boolean;
   owner_registered: boolean;
   created_at: string;
-}
+};
 
 // NOTA: ogni tabella/vista include `Relationships: []` anche se qui non
 // modelliamo le foreign key: @supabase/postgrest-js richiede questo campo
-// per soddisfare il vincolo strutturale `GenericTable`/`GenericView`. Se
-// lo si omette, l'inferenza dei tipi generici fallisce silenziosamente e
-// tutte le query su quella tabella collassano a `never` (nessun errore
-// "chiaro" al punto di definizione: l'errore emerge altrove, dove si
-// accede a una proprietà del risultato).
-export interface Database {
+// per soddisfare il vincolo strutturale `GenericTable`/`GenericView`.
+export type Database = {
   public: {
     Tables: {
       accounts: {
@@ -125,4 +131,4 @@ export interface Database {
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
   };
-}
+};

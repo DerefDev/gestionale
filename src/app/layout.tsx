@@ -6,6 +6,13 @@ import { SimulatedDateProvider } from '@/context/SimulatedDateProvider';
 import { ServiceWorkerRegister } from '@/components/ServiceWorkerRegister';
 import { DevToolbar } from '@/components/DevToolbar';
 
+// L'intera app e' client-side e dietro autenticazione (nessuna pagina ha
+// contenuto statico "pubblico" da pre-renderizzare): forziamo il rendering
+// dinamico per evitare che `next build` provi a generare staticamente pagine
+// che chiamano createClient() (che richiede le variabili NEXT_PUBLIC_SUPABASE_*
+// a runtime) durante la fase di build stessa.
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
   title: 'Gestionale Personale - Finanza & HR',
   description: 'Gestionale personale avanzato: finanza, cedolini, ferie e ROL (CCNL Terziario)',

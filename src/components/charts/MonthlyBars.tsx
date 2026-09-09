@@ -36,7 +36,7 @@ export function MonthlyBars({ transactions }: { transactions: Transaction[] }) {
       options={{
         plugins: {
           legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } },
-          tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${formatCurrency(ctx.parsed.y)}` } },
+          tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${formatCurrency(ctx.parsed.y ?? 0)}` } },
         },
         scales: { y: { beginAtZero: true } },
       }}

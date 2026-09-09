@@ -47,7 +47,7 @@ export function BalanceLine({
       options={{
         plugins: {
           legend: { display: false },
-          tooltip: { callbacks: { label: (ctx) => formatCurrency(ctx.parsed.y) } },
+          tooltip: { callbacks: { label: (ctx) => formatCurrency(ctx.parsed.y ?? 0) } },
         },
         scales: { x: { ticks: { maxTicksLimit: 8 } } },
       }}
