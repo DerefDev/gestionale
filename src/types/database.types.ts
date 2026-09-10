@@ -126,6 +126,7 @@ export type Database = {
     Functions: {
       rollback_payslip: { Args: { p_payslip_id: string }; Returns: void };
       purge_user_data: { Args: Record<string, never>; Returns: void };
+      delete_own_account: { Args: Record<string, never>; Returns: void };
       charge_my_due_subscriptions: { Args: { as_of?: string }; Returns: number };
     };
     Enums: Record<string, never>;
