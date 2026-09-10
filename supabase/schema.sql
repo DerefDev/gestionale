@@ -190,7 +190,33 @@ create policy "subscriptions_delete_own" on public.subscriptions for delete usin
 
 
 -- ------------------------------------------------------------------
--- 5. TRIGGER: mantieni accounts.current_balance sincronizzato
+-- 5. GRANT (privilegi SQL di base, indipendenti dalle policy RLS sopra)
+-- ------------------------------------------------------------------
+-- Row Level Security filtra QUALI righe un ruolo puo' vedere/modificare, ma
+-- non sostituisce i privilegi SQL di base: senza un GRANT esplicito su una
+-- tabella, Postgres nega l'accesso con "permission denied for table X" ancora
+-- PRIMA di arrivare a valutare le policy RLS (succede identico sia in SELECT
+-- che in INSERT/UPDATE/DELETE). PostgREST/Supabase si connette con il ruolo
+-- `authenticator`, che poi passa a `anon` o `authenticated` in base al JWT:
+-- questi due ruoli devono avere i privilegi qui sotto su ogni tabella/vista
+-- che il client interroga.
+grant usage on schema public to anon, authenticated;
+
+grant select, insert, update, delete on public.accounts to authenticated;
+grant select, insert, update, delete on public.transactions to authenticated;
+grant select, insert, update, delete on public.payslips to authenticated;
+grant select, insert, update, delete on public.subscriptions to authenticated;
+-- app_settings: letto anche da utenti anonimi (schermate /login e /setup,
+-- prima ancora di autenticarsi) per capire se mostrare Login o Setup.
+grant select on public.app_settings to anon, authenticated;
+-- leave_balances e' una vista security_invoker: Postgres ri-verifica i
+-- privilegi del ruolo chiamante sulla tabella sottostante (payslips, gia'
+-- concessa sopra) OLTRE al privilegio sulla vista stessa.
+grant select on public.leave_balances to authenticated;
+
+
+-- ------------------------------------------------------------------
+-- 6. TRIGGER: mantieni accounts.current_balance sincronizzato
 -- ------------------------------------------------------------------
 create or replace function public.recalc_account_balance(p_account_id uuid)
 returns void
@@ -236,7 +262,7 @@ create trigger trg_transactions_balance_iud
 
 
 -- ------------------------------------------------------------------
--- 6. FUNZIONE: Rollback cedolino (elimina cedolino + transazione collegata)
+-- 7. FUNZIONE: Rollback cedolino (elimina cedolino + transazione collegata)
 -- ------------------------------------------------------------------
 -- SECURITY INVOKER: gira con i permessi dell'utente chiamante, quindi le
 -- policy RLS di riga sopra si applicano normalmente (non puo' toccare
@@ -270,7 +296,7 @@ grant execute on function public.rollback_payslip(uuid) to authenticated;
 
 
 -- ------------------------------------------------------------------
--- 7. FUNZIONE: Reset totale dati utente (RESET TOTALE DATABASE)
+-- 8. FUNZIONE: Reset totale dati utente (RESET TOTALE DATABASE)
 -- ------------------------------------------------------------------
 create or replace function public.purge_user_data()
 returns void
@@ -290,7 +316,7 @@ grant execute on function public.purge_user_data() to authenticated;
 
 
 -- ------------------------------------------------------------------
--- 8. ADDEBITO ABBONAMENTI (automazione notturna + simulazione da Dev Toolbar)
+-- 9. ADDEBITO ABBONAMENTI (automazione notturna + simulazione da Dev Toolbar)
 -- ------------------------------------------------------------------
 -- Funzione interna condivisa: addebita gli abbonamenti attivi e scaduti di
 -- UN utente specifico, alla data "as_of". Avanza next_charge_date di 1 mese
@@ -375,7 +401,7 @@ grant execute on function public.charge_my_due_subscriptions(date) to authentica
 
 
 -- ------------------------------------------------------------------
--- 9. PG_CRON: addebito automatico ogni notte alle 00:05
+-- 10. PG_CRON: addebito automatico ogni notte alle 00:05
 -- ------------------------------------------------------------------
 select cron.unschedule(jobid) from cron.job where jobname = 'nightly-subscription-charge';
 
