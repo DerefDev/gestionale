@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatCurrency } from '@/lib/format';
+import { friendlyDbErrorMessage } from '@/lib/supabase/errors';
 import type { Account, AccountType } from '@/types/database.types';
 
 const TYPE_LABELS: Record<AccountType, string> = {
@@ -24,17 +25,23 @@ export function AccountsPanel({
   const [type, setType] = useState<AccountType>('checking');
   const [openingBalance, setOpeningBalance] = useState('0');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setBusy(true);
     const supabase = createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!user) {
+      setBusy(false);
+      setError('Sessione scaduta: effettua di nuovo il login.');
+      return;
+    }
 
-    await supabase.from('accounts').insert({
+    const { error: insertError } = await supabase.from('accounts').insert({
       user_id: user.id,
       name,
       type,
@@ -43,6 +50,12 @@ export function AccountsPanel({
     });
 
     setBusy(false);
+
+    if (insertError) {
+      setError(friendlyDbErrorMessage(insertError, 'un conto'));
+      return;
+    }
+
     setShowForm(false);
     setName('');
     setOpeningBalance('0');
@@ -88,6 +101,8 @@ export function AccountsPanel({
               />
             </div>
           </div>
+          {error && <p className="text-sm text-negative">{error}</p>}
+
           <button disabled={busy} className="btn-primary w-full text-xs">
             Crea conto
           </button>

@@ -86,12 +86,40 @@ export async function extractTextFromPdf(
   return ocrText;
 }
 
+const OCR_TIMEOUT_MS = 45_000;
+
+/**
+ * Il worker WASM di tesseract.js, su alcune immagini (es. profili colore
+ * incorporati non standard), puo' andare in crash internamente senza
+ * propagare ne' un risultato ne' un errore al thread principale: la Promise
+ * di recognize() resterebbe altrimenti in sospeso per sempre, con l'utente
+ * bloccato su uno spinner senza alcun feedback. Questo timeout garantisce
+ * che, in quel caso, l'utente riceva comunque un errore chiaro entro un
+ * tempo ragionevole (e possa comunque compilare il form di conferma a mano).
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(
+        () =>
+          reject(
+            new Error(
+              "L'elaborazione OCR ha impiegato troppo tempo (oltre 45 secondi) e potrebbe essere andata in errore internamente. Riprova con un'immagine più leggera/nitida, oppure compila i campi manualmente qui sotto."
+            )
+          ),
+        ms
+      )
+    ),
+  ]);
+}
+
 export async function extractText(
   file: File,
   onProgress?: (progress: number) => void
 ): Promise<string> {
-  if (file.type === 'application/pdf') return extractTextFromPdf(file, onProgress);
-  if (file.type.startsWith('image/')) return extractTextFromImage(file, onProgress);
+  if (file.type === 'application/pdf') return withTimeout(extractTextFromPdf(file, onProgress), OCR_TIMEOUT_MS);
+  if (file.type.startsWith('image/')) return withTimeout(extractTextFromImage(file, onProgress), OCR_TIMEOUT_MS);
   throw new Error('Formato non supportato: carica una foto (JPG/PNG) o un PDF del cedolino.');
 }
 

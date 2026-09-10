@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatCurrency, formatDate, toISODate } from '@/lib/format';
 import type { Account, Transaction, TransactionType } from '@/types/database.types';
@@ -24,18 +24,37 @@ export function TransactionsPanel({
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? '');
   const [occurredOn, setOccurredOn] = useState(toISODate(new Date()));
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Se il componente monta prima che useAccounts() finisca il fetch, lo
+  // state iniziale resta '' per sempre (il <select> mostra comunque il primo
+  // conto per default del browser, ma internamente accountId resta vuoto):
+  // handleCreate farebbe un return silenzioso senza alcun feedback. Appena
+  // accounts arriva, sincronizza accountId se non e' stato ancora impostato.
+  useEffect(() => {
+    if (!accountId && accounts[0]) setAccountId(accounts[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accounts]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!accountId) return;
+    setError(null);
+    if (!accountId) {
+      setError('Nessun conto selezionato: crea prima un conto nella sezione Finanza.');
+      return;
+    }
     setBusy(true);
     const supabase = createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    if (!user) return;
+    if (!user) {
+      setBusy(false);
+      setError('Sessione scaduta: effettua di nuovo il login.');
+      return;
+    }
 
-    await supabase.from('transactions').insert({
+    const { error: insertError } = await supabase.from('transactions').insert({
       user_id: user.id,
       account_id: accountId,
       type,
@@ -47,6 +66,12 @@ export function TransactionsPanel({
     });
 
     setBusy(false);
+
+    if (insertError) {
+      setError(insertError.message);
+      return;
+    }
+
     setShowForm(false);
     setAmount('');
     setDescription('');
@@ -131,6 +156,8 @@ export function TransactionsPanel({
             <label className="label">Descrizione (opzionale)</label>
             <input className="input" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
+          {error && <p className="text-sm text-negative">{error}</p>}
+
           <button disabled={busy} className="btn-primary w-full text-xs">
             Salva transazione
           </button>
