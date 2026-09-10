@@ -22,6 +22,12 @@ export const metadata: Metadata = {
     statusBarStyle: 'default',
     title: 'Gestionale',
   },
+  other: {
+    // Next.js emette solo il meta tag legacy "apple-mobile-web-app-capable"
+    // tramite `appleWebApp`; i browser Chromium moderni segnalano come
+    // deprecato quel tag e chiedono anche lo standard "mobile-web-app-capable".
+    'mobile-web-app-capable': 'yes',
+  },
 };
 
 export const viewport: Viewport = {
