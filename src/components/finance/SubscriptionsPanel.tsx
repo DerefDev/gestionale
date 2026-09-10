@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatCurrency, formatDate, toISODate } from '@/lib/format';
+import { friendlyDbErrorMessage } from '@/lib/supabase/errors';
 import type { Account, Subscription } from '@/types/database.types';
 
 function nextChargeDateFor(billingDay: number, from: Date): string {
@@ -74,7 +75,7 @@ export function SubscriptionsPanel({
     setBusy(false);
 
     if (insertError) {
-      setError(insertError.message);
+      setError(friendlyDbErrorMessage(insertError, 'un abbonamento'));
       return;
     }
 
@@ -88,6 +89,16 @@ export function SubscriptionsPanel({
     const supabase = createClient();
     // Soft delete: is_active = false, il record resta per storico/analytics.
     await supabase.from('subscriptions').update({ is_active: !sub.is_active }).eq('id', sub.id);
+    onChanged();
+  };
+
+  const handleDelete = async (sub: Subscription) => {
+    const confirmed = confirm(
+      `Eliminare definitivamente l'abbonamento "${sub.name}"? A differenza di "disattiva", questa azione cancella la riga e non e' reversibile (per tenere lo storico, usa invece "disattiva").`
+    );
+    if (!confirmed) return;
+    const supabase = createClient();
+    await supabase.from('subscriptions').delete().eq('id', sub.id);
     onChanged();
   };
 
@@ -162,28 +173,161 @@ export function SubscriptionsPanel({
 
       <ul className="space-y-2">
         {subscriptions.map((s) => (
-          <li
-            key={s.id}
-            className={`flex items-center justify-between text-sm rounded-lg px-2 py-1.5 ${
-              s.is_active ? '' : 'opacity-40'
-            }`}
-          >
-            <div>
-              <p className="font-medium">{s.name}</p>
-              <p className="text-xs opacity-60">
-                Giorno {s.billing_day} · prossimo addebito {formatDate(s.next_charge_date)}
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <span>{formatCurrency(Number(s.amount))}</span>
-              <button onClick={() => toggleActive(s)} className="text-xs underline opacity-70 hover:opacity-100">
-                {s.is_active ? 'disattiva' : 'riattiva'}
-              </button>
-            </div>
-          </li>
+          <SubscriptionRow key={s.id} subscription={s} accounts={accounts} onChanged={onChanged}>
+            <button onClick={() => toggleActive(s)} className="text-xs underline opacity-70 hover:opacity-100">
+              {s.is_active ? 'disattiva' : 'riattiva'}
+            </button>
+            <button onClick={() => handleDelete(s)} className="text-xs underline opacity-70 hover:opacity-100 hover:text-negative">
+              elimina
+            </button>
+          </SubscriptionRow>
         ))}
         {subscriptions.length === 0 && <p className="text-sm opacity-50">Nessun abbonamento configurato.</p>}
       </ul>
     </div>
+  );
+}
+
+function SubscriptionRow({
+  subscription: s,
+  accounts,
+  onChanged,
+  children,
+}: {
+  subscription: Subscription;
+  accounts: Account[];
+  onChanged: () => void;
+  children: React.ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(s.name);
+  const [amount, setAmount] = useState(String(s.amount));
+  const [category, setCategory] = useState(s.category);
+  const [billingDay, setBillingDay] = useState(String(s.billing_day));
+  const [accountId, setAccountId] = useState(s.account_id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const startEdit = () => {
+    setName(s.name);
+    setAmount(String(s.amount));
+    setCategory(s.category);
+    setBillingDay(String(s.billing_day));
+    setAccountId(s.account_id);
+    setError(null);
+    setEditing(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    const supabase = createClient();
+    const { error: updateError } = await supabase
+      .from('subscriptions')
+      .update({
+        name,
+        amount: parseFloat(amount),
+        category,
+        billing_day: parseInt(billingDay, 10),
+        account_id: accountId,
+      })
+      .eq('id', s.id);
+
+    setBusy(false);
+
+    if (updateError) {
+      setError(friendlyDbErrorMessage(updateError, 'un abbonamento'));
+      return;
+    }
+
+    setEditing(false);
+    onChanged();
+  };
+
+  if (editing) {
+    return (
+      <li className="rounded-lg px-2 py-2 border border-black/10 dark:border-white/10">
+        <form onSubmit={handleSave} className="space-y-2">
+          <div>
+            <label className="label">Nome</label>
+            <input required className="input" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label">Importo mensile</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                className="input"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="label">Giorno addebito (1-28)</label>
+              <input
+                type="number"
+                min="1"
+                max="28"
+                required
+                className="input"
+                value={billingDay}
+                onChange={(e) => setBillingDay(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label">Categoria</label>
+              <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} />
+            </div>
+            <div>
+              <label className="label">Conto di addebito</label>
+              <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {error && <p className="text-sm text-negative">{error}</p>}
+
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setEditing(false)} className="btn-secondary flex-1 text-xs">
+              Annulla
+            </button>
+            <button disabled={busy} className="btn-primary flex-1 text-xs">
+              {busy ? 'Salvataggio...' : 'Salva modifiche'}
+            </button>
+          </div>
+        </form>
+      </li>
+    );
+  }
+
+  return (
+    <li
+      className={`flex items-center justify-between text-sm rounded-lg px-2 py-1.5 ${s.is_active ? '' : 'opacity-40'}`}
+    >
+      <div>
+        <p className="font-medium">{s.name}</p>
+        <p className="text-xs opacity-60">
+          Giorno {s.billing_day} · prossimo addebito {formatDate(s.next_charge_date)}
+        </p>
+      </div>
+      <div className="flex items-center gap-3">
+        <span>{formatCurrency(Number(s.amount))}</span>
+        <button onClick={startEdit} className="text-xs underline opacity-70 hover:opacity-100">
+          modifica
+        </button>
+        {children}
+      </div>
+    </li>
   );
 }

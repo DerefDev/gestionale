@@ -128,6 +128,17 @@ create index if not exists idx_payslips_user on public.payslips(user_id, period_
 create index if not exists idx_subscriptions_user on public.subscriptions(user_id);
 create index if not exists idx_subscriptions_due on public.subscriptions(next_charge_date) where is_active;
 
+-- Nomi univoci per utente: niente due conti (o due abbonamenti) con lo
+-- stesso nome per lo stesso proprietario. Un indice UNIQUE (non una CHECK)
+-- perche' Postgres non supporta vincoli CHECK cross-riga; l'errore che
+-- PostgREST restituisce al client (codice 23505) viene intercettato e
+-- mostrato come messaggio leggibile invece del testo grezzo di Postgres.
+--
+-- NOTA: se questo comando fallisce perche' esistono gia' righe duplicate
+-- (es. durante i test), elimina manualmente i duplicati e ri-esegui.
+create unique index if not exists ux_accounts_user_name on public.accounts(user_id, name);
+create unique index if not exists ux_subscriptions_user_name on public.subscriptions(user_id, name);
+
 
 -- ------------------------------------------------------------------
 -- 3. VISTA SALDI FERIE/ROL
