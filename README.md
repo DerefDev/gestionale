@@ -294,7 +294,48 @@ abbonamenti, le transazioni e i conti dell'utente corrente. **L'account di login
 Questa funzione è disponibile sia in Produzione sia in Test, proprio per permetterti
 di ripulire i dati di prova senza dover ricreare l'intero progetto Supabase.
 
-### 4.4 Automazione notturna abbonamenti
+### 4.4 Eliminazione completa dell'account (dati + login)
+
+Sempre in **Impostazioni → Zona pericolosa**, il pulsante "ELIMINA ACCOUNT" va oltre
+il reset dati: richiede di digitare `ELIMINA ACCOUNT` e, alla conferma, chiama la
+funzione Postgres `delete_own_account()`, che:
+
+1. Riporta `app_settings.owner_registered` a `false`.
+2. Cancella la riga dell'utente corrente in `auth.users`.
+
+Tutti i dati applicativi (conti, transazioni, cedolini, abbonamenti) spariscono
+automaticamente per effetto delle foreign key `on delete cascade` verso
+`auth.users`: non serve cancellarli esplicitamente. Dopo la chiamata, il client
+esegue anche `supabase.auth.signOut()` per ripulire la sessione locale e reindirizza
+a `/setup`, dove è possibile registrare un nuovo proprietario — anche con
+un'email diversa da quella appena eliminata, dato che l'app torna esattamente allo
+stato di "database vuoto, nessun proprietario registrato".
+
+A differenza di `purge_user_data()`, questa operazione è **irreversibile anche per le
+credenziali di accesso**: consigliato esportare prima i propri dati (vedi sotto) se si
+vuole poterli reimportare nel nuovo account.
+
+### 4.5 Esporta / Importa dati
+
+Sempre in Impostazioni:
+
+- **Esporta Dati (JSON)** scarica un file con tutti i record dell'utente corrente
+  (conti, transazioni, cedolini, abbonamenti), filtrati automaticamente da Row Level
+  Security — non è possibile esportare dati di altri utenti nemmeno modificando il
+  codice client. Il file include un marcatore di formato/versione per essere
+  riconosciuto in fase di importazione.
+- **Importa Dati (JSON)** legge un file esportato in precedenza e reinserisce i
+  record nell'account attualmente autenticato, riscrivendo `user_id` sull'utente
+  corrente ma **preservando gli UUID originali** di ogni riga: le relazioni tra
+  tabelle (`account_id`, `transaction_id`) restano coerenti senza bisogno di
+  rimappature. L'inserimento rispetta l'ordine delle dipendenze di chiave esterna
+  (conti → transazioni → cedolini → abbonamenti).
+
+Il caso d'uso tipico è: esporta i dati, elimina l'account con l'email attuale,
+registrane uno nuovo con un'altra email, poi importa il file appena esportato per
+ritrovare tutto lo storico nel nuovo account.
+
+### 4.6 Automazione notturna abbonamenti
 
 Il job `pg_cron` `nightly-subscription-charge` esegue ogni notte alle **00:05**
 (fuso orario del server Postgres, tipicamente UTC) la funzione
@@ -311,7 +352,7 @@ Puoi verificare lo storico di esecuzione con:
 select * from cron.job_run_details order by start_time desc limit 20;
 ```
 
-### 4.5 Soft delete abbonamenti
+### 4.7 Soft delete abbonamenti
 
 Disattivare un abbonamento (pulsante "disattiva" nella pagina Abbonamenti) imposta
 `is_active = false` senza eliminare la riga: lo storico degli addebiti passati resta

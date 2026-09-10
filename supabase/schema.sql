@@ -316,7 +316,49 @@ grant execute on function public.purge_user_data() to authenticated;
 
 
 -- ------------------------------------------------------------------
--- 9. ADDEBITO ABBONAMENTI (automazione notturna + simulazione da Dev Toolbar)
+-- 9. FUNZIONE: Eliminazione completa account (dati + login)
+-- ------------------------------------------------------------------
+-- A differenza di purge_user_data(), qui cancelliamo anche la riga in
+-- auth.users dell'utente corrente: questo elimina definitivamente le
+-- credenziali di accesso, oltre a tutti i dati. security definer perche'
+-- l'eliminazione diretta da auth.users richiede privilegi che il ruolo
+-- `authenticated` non ha normalmente.
+--
+-- Sicurezza: la funzione opera SEMPRE e SOLO su auth.uid() (l'utente che la
+-- chiama), non accetta parametri, quindi non e' possibile eliminare
+-- l'account di qualcun altro.
+--
+-- I dati applicativi (accounts/transactions/payslips/subscriptions) NON
+-- vanno cancellati esplicitamente qui: tutte le tabelle hanno
+-- user_id ... references auth.users(id) on delete cascade, quindi
+-- spariscono automaticamente quando la riga in auth.users viene eliminata.
+create or replace function public.delete_own_account()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null then
+    raise exception 'Nessun utente autenticato';
+  end if;
+
+  -- Riporta l'app allo stato "nessun proprietario registrato" cosi' la
+  -- prossima visita mostra di nuovo /setup e permette una nuova
+  -- registrazione (anche con un'email diversa).
+  update public.app_settings set owner_registered = false where id = true;
+
+  delete from auth.users where id = v_uid;
+end;
+$$;
+
+grant execute on function public.delete_own_account() to authenticated;
+
+
+-- ------------------------------------------------------------------
+-- 10. ADDEBITO ABBONAMENTI (automazione notturna + simulazione da Dev Toolbar)
 -- ------------------------------------------------------------------
 -- Funzione interna condivisa: addebita gli abbonamenti attivi e scaduti di
 -- UN utente specifico, alla data "as_of". Avanza next_charge_date di 1 mese
@@ -401,7 +443,7 @@ grant execute on function public.charge_my_due_subscriptions(date) to authentica
 
 
 -- ------------------------------------------------------------------
--- 10. PG_CRON: addebito automatico ogni notte alle 00:05
+-- 11. PG_CRON: addebito automatico ogni notte alle 00:05
 -- ------------------------------------------------------------------
 select cron.unschedule(jobid) from cron.job where jobname = 'nightly-subscription-charge';
 

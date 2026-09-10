@@ -2,6 +2,8 @@
 
 import { Navbar } from '@/components/Navbar';
 import { ResetDatabaseButton } from '@/components/settings/ResetDatabaseModal';
+import { DeleteAccountButton } from '@/components/settings/DeleteAccountModal';
+import { DataTransferPanel } from '@/components/settings/DataTransferPanel';
 import { useAuth } from '@/context/AuthProvider';
 
 const APP_ENV = process.env.NEXT_PUBLIC_APP_ENV ?? 'development';
@@ -34,13 +36,27 @@ export default function SettingsPage() {
           </dl>
         </div>
 
-        <div className="card border-2 border-negative/30">
-          <h2 className="font-semibold text-sm mb-1 text-negative">Zona pericolosa</h2>
-          <p className="text-xs opacity-60 mb-3">
-            Elimina in modo permanente tutti i dati finanziari e HR di questo account (cedolini,
-            transazioni, abbonamenti, conti). L&apos;accesso resta valido.
-          </p>
-          <ResetDatabaseButton />
+        <DataTransferPanel />
+
+        <div className="card border-2 border-negative/30 space-y-4">
+          <div>
+            <h2 className="font-semibold text-sm mb-1 text-negative">Zona pericolosa</h2>
+            <p className="text-xs opacity-60 mb-3">
+              Elimina in modo permanente tutti i dati finanziari e HR di questo account (cedolini,
+              transazioni, abbonamenti, conti). L&apos;accesso resta valido.
+            </p>
+            <ResetDatabaseButton />
+          </div>
+
+          <div className="pt-4 border-t border-negative/20">
+            <p className="text-xs opacity-60 mb-3">
+              Elimina definitivamente anche l&apos;account di accesso: dopo questa operazione
+              email e password attuali non funzioneranno più e l&apos;app tornerà alla schermata di
+              configurazione iniziale, permettendo di registrare un nuovo proprietario (anche con
+              un&apos;email diversa). Esporta prima i tuoi dati se vuoi poterli reimportare.
+            </p>
+            <DeleteAccountButton />
+          </div>
         </div>
       </main>
     </div>
