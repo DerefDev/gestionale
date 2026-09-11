@@ -266,7 +266,14 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
       /totale\s+competenze[:\s]*€?\s*([\d.,]+)/i,
       /lordo[:\s]*€?\s*([\d.,]+)/i,
       /retribuzione\s+lorda[:\s]*€?\s*([\d.,]+)/i,
-    ]) ?? numberNearLabel(lines, /totale\s+competenze|retribuzione\s+lorda|\blordo\b/i, { lookaheadLines: 2 });
+    ]) ??
+    numberNearLabel(lines, /totale\s+competenze|retribuzione\s+lorda|\blordo\b/i, { lookaheadLines: 2 }) ??
+    // Ultima spiaggia se nessuna etichetta nota per il lordo viene trovata
+    // (software paghe con un formato non previsto): il lordo e' per
+    // definizione l'importo piu' alto riportato sul cedolino (il netto ne e'
+    // una decurtazione dopo trattenute/imposte), quindi cercarlo cosi'
+    // garantisce che il campo venga sempre rilevato, non lasciato vuoto.
+    highestAmountInText(normalized);
 
   // Sul cedolino il lordo e' sempre l'importo piu' alto (il netto ne e' una
   // decurtazione dopo trattenute/imposte): se i pattern hanno per errore
@@ -363,4 +370,23 @@ function matchAmount(text: string, patterns: RegExp[]): number | null {
     }
   }
   return null;
+}
+
+/**
+ * Il numero piu' alto in formato italiano (virgola decimale, due cifre) su
+ * tutto il documento, escluse le percentuali (es. aliquota IRPEF "23,00%",
+ * che condividono lo stesso formato ma non sono un importo). Usato come
+ * ultima spiaggia per il lordo quando nessuna etichetta nota viene trovata:
+ * sul cedolino il lordo e' per definizione l'importo piu' alto riportato.
+ */
+function highestAmountInText(text: string): number | null {
+  const matches = text.match(/\d[\d.]*,\d{2}\b(?!\s*%)/g);
+  if (!matches) return null;
+
+  let max: number | null = null;
+  for (const raw of matches) {
+    const value = parseItalianNumber(raw);
+    if (!Number.isNaN(value) && (max == null || value > max)) max = value;
+  }
+  return max;
 }
