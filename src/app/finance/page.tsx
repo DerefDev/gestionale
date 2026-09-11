@@ -3,7 +3,9 @@
 import { Navbar } from '@/components/Navbar';
 import { AccountsPanel } from '@/components/finance/AccountsPanel';
 import { TransactionsPanel } from '@/components/finance/TransactionsPanel';
+import { IncomeDonut } from '@/components/charts/IncomeDonut';
 import { ExpensesDonut } from '@/components/charts/ExpensesDonut';
+import { IncomeExpenseBalanceDonut } from '@/components/charts/IncomeExpenseBalanceDonut';
 import { MonthlyBars } from '@/components/charts/MonthlyBars';
 import { BalanceLine } from '@/components/charts/BalanceLine';
 import { useAccounts } from '@/lib/hooks/useAccounts';
@@ -28,9 +30,20 @@ export default function FinancePage() {
 
         <div className="grid md:grid-cols-3 gap-4">
           <div className="card">
-            <h2 className="font-semibold text-sm mb-2">Spese per categoria</h2>
+            <h2 className="font-semibold text-sm mb-2">Entrate per categoria</h2>
+            <IncomeDonut transactions={transactions} />
+          </div>
+          <div className="card">
+            <h2 className="font-semibold text-sm mb-2">Uscite per categoria</h2>
             <ExpensesDonut transactions={transactions} />
           </div>
+          <div className="card">
+            <h2 className="font-semibold text-sm mb-2">Entrate vs Uscite</h2>
+            <IncomeExpenseBalanceDonut transactions={transactions} />
+          </div>
+        </div>
+
+        <div className="grid md:grid-cols-2 gap-4">
           <div className="card">
             <h2 className="font-semibold text-sm mb-2">Entrate/Uscite mensili</h2>
             <MonthlyBars transactions={transactions} />
