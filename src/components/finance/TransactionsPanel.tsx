@@ -239,7 +239,10 @@ export function TransactionsPanel({
                   {formatCurrency(Number(t.amount))}
                 </td>
                 <td className="py-1.5 text-right">
-                  <button onClick={() => handleDelete(t)} className="text-xs opacity-50 hover:opacity-100 hover:text-negative">
+                  <button
+                    onClick={() => handleDelete(t)}
+                    className="text-xs text-black/50 dark:text-white/50 hover:text-negative"
+                  >
                     elimina
                   </button>
                 </td>
@@ -247,7 +250,7 @@ export function TransactionsPanel({
             ))}
             {transactions.length === 0 && (
               <tr>
-                <td colSpan={5} className="py-6 text-center opacity-50">
+                <td colSpan={5} className="py-6 text-center text-black/50 dark:text-white/50">
                   Nessuna transazione.
                 </td>
               </tr>
