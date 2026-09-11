@@ -9,7 +9,12 @@ export interface ParsedPayslipFields {
   gross: number | null;
   /** Saldo ASSOLUTO ferie residue letto dal cedolino (non un incremento). */
   ferieBalance: number | null;
-  /** Saldo ASSOLUTO ROL/ex-festività residui letto dal cedolino (non un incremento). */
+  /**
+   * Saldo ASSOLUTO ROL + Ex Festività residui letto dal cedolino (non un
+   * incremento). Molti cedolini riportano ROL ed Ex Festività come due righe
+   * separate della tabella Maturati/Goduti/Residui: qui vengono sommate,
+   * perché l'app le tratta come un unico monte-ore cumulativo.
+   */
   rolBalance: number | null;
   periodMonth: number | null;
   periodYear: number | null;
@@ -24,7 +29,7 @@ export interface ParsedPayslipFields {
   hireDate: string | null;
   /** Ferie MATURATE cumulativamente dall'assunzione (non il residuo). */
   ferieMaturatiCumulative: number | null;
-  /** ROL/ex-festività MATURATI cumulativamente dall'assunzione (non il residuo). */
+  /** ROL + Ex Festività MATURATI cumulativamente dall'assunzione (somma delle due righe, non il residuo). */
   rolMaturatiCumulative: number | null;
 }
 
@@ -219,6 +224,12 @@ function parseItalianNumber(raw: string): number {
   return parseFloat(raw.replace(/\./g, '').replace(',', '.'));
 }
 
+/** Somma due valori opzionali trattando i null come 0, a meno che siano entrambi null. */
+function sumNullable(a: number | null, b: number | null): number | null {
+  if (a == null && b == null) return null;
+  return (a ?? 0) + (b ?? 0);
+}
+
 /**
  * Estrazione euristica dei campi principali da testo OCR/PDF di un cedolino
  * italiano (Terziario). Best-effort: i pattern dei cedolini variano molto
@@ -256,11 +267,16 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
     /retribuzione\s+lorda[:\s]*€?\s*([\d.,]+)/i,
   ]);
 
-  // Le righe "FERIE GODUTE"/"EX FESTIVITA' GODUTE" appartengono alla tabella
-  // voci/competenze del mese (un dato diverso, non il saldo residuo) e vanno
-  // escluse dal fallback riga-per-riga.
+  // Le righe "FERIE GODUTE"/"ROL GODUTE"/"EX FESTIVITA' GODUTE" appartengono
+  // alla tabella voci/competenze del mese (un dato diverso, non il saldo
+  // residuo) e vanno escluse dal fallback riga-per-riga.
   const FERIE_ROW = /\bferie\b(?!\s*godut)/i;
+  // Riga "ROL" e riga "EX FESTIVITA'" sono voci separate nella tabella
+  // Maturati/Goduti/Residui di molti cedolini (incluso quello di
+  // riferimento usato per calibrare questo parser): l'app le tratta come un
+  // unico monte-ore cumulativo, quindi vanno sommate, non scelta una sola.
   const ROL_ROW = /\brol\b(?!\s*godut)/i;
+  const EX_FEST_ROW = /\bex[\s.]*festivit[aà]'?\b(?!\s*godut)/i;
 
   const ferieBalance =
     matchAmount(normalized, [
@@ -269,18 +285,24 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
       /ferie[^0-9%]{0,10}([\d.,]+)\s*(?:gg|giorni)/i,
     ]) ?? numberNearLabel(lines, FERIE_ROW);
 
-  const rolBalance =
+  const rolResidui =
     matchAmount(normalized, [
-      /rol\s*\/?\s*ex[\s.]*fest[^0-9]{0,20}([\d.,]+)/i,
       /rol\s+residu[oi][^0-9]{0,10}([\d.,]+)/i,
       /permessi[^0-9]{0,20}([\d.,]+)\s*(?:h|ore)/i,
     ]) ?? numberNearLabel(lines, ROL_ROW);
+  const exFestResidui =
+    matchAmount(normalized, [/ex[\s.]*fest[^0-9]{0,20}residu[oi][^0-9]{0,10}([\d.,]+)/i]) ??
+    numberNearLabel(lines, EX_FEST_ROW);
+  const rolBalance = sumNullable(rolResidui, exFestResidui);
 
   // Colonna "Maturati" (la prima nella riga, cumulativa dall'assunzione):
   // serve solo per derivare il ritmo di maturazione mensile reale insieme
   // alla data di assunzione, non e' un campo che l'utente vede/modifica.
   const ferieMaturatiCumulative = numberNearLabel(lines, FERIE_ROW, { pick: 'first' });
-  const rolMaturatiCumulative = numberNearLabel(lines, ROL_ROW, { pick: 'first' });
+  const rolMaturatiCumulative = sumNullable(
+    numberNearLabel(lines, ROL_ROW, { pick: 'first' }),
+    numberNearLabel(lines, EX_FEST_ROW, { pick: 'first' })
+  );
 
   // Data di assunzione ("DATA ASS. 20/03/2023"): richiede esplicitamente
   // "ass" per non confondersi con "DATA CONV." (conversione contratto) o
