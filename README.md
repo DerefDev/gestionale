@@ -6,8 +6,8 @@ proprietario**, con architettura **100% serverless**: nessun backend proprio, so
 frontend Next.js + database/auth Supabase, distribuibile gratuitamente su Vercel.
 
 Stack: **Next.js 14 (App Router, TypeScript) · Supabase (Postgres + Auth + RLS) ·
-Tailwind CSS · Chart.js · tesseract.js + pdfjs-dist (OCR client-side) · date-holidays ·
-PWA**.
+Tailwind CSS · Chart.js · tesseract.js + pdfjs-dist (OCR client-side) · xlsx (import
+Excel/CSV client-side) · date-holidays · PWA**.
 
 ---
 
@@ -410,6 +410,30 @@ Nella pagina Cedolini, oltre al saldo attuale:
   di weekend/festività nazionali massimizzano i giorni liberi consecutivi (es. "1
   giorno di ferie il 7 dicembre → 4 giorni liberi consecutivi"), con indicazione se il
   saldo ferie proiettato a quella data sarà sufficiente a coprirli.
+
+### 4.13 Conto predefinito, trasferimenti e import estratto conto
+
+- **Conto "Banca" predefinito**: ogni nuovo proprietario riceve automaticamente un
+  conto chiamato "Banca" alla registrazione (e viene creato anche retroattivamente per
+  chi ha già un account, se non esiste già), così puoi registrare la prima transazione
+  o il primo cedolino senza dover prima creare un conto a mano.
+- **Trasferimento tra conti** (Finanza → "Trasferimento tra conti"): sposta denaro tra
+  due tuoi conti in un solo passaggio. Genera automaticamente una coppia di
+  transazioni collegate (uscita dal conto di origine, entrata su quello di
+  destinazione, stesso importo e data, categoria "trasferimento"), così i saldi di
+  entrambi i conti restano coerenti. Eliminando una delle due righe dalla lista
+  transazioni si elimina automaticamente anche l'altra.
+- **Categoria abbonamenti fissa**: un abbonamento è per definizione una spesa
+  ricorrente, quindi la sua categoria è sempre "abbonamenti" — non è più selezionabile
+  in creazione/modifica (niente più "abbonamento con categoria svago"), regola imposta
+  anche a livello di database come rete di sicurezza indipendente dal client.
+- **Import estratto conto** (Finanza → "Importa estratto conto"): carica l'export
+  della tua banca in Excel/CSV, oppure una foto/PDF dell'estratto conto (lettura OCR
+  client-side, stessa pipeline privacy-first usata per i cedolini), scegliendo il
+  conto di destinazione. Il riconoscimento di data/descrizione/importo/entrata-uscita
+  è euristico (ogni banca esporta con un layout diverso): il risultato è sempre una
+  tabella editabile — puoi correggere, ricategorizzare o escludere singole righe —
+  prima di importare in blocco le transazioni selezionate.
 
 ---
 

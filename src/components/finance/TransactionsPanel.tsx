@@ -103,9 +103,16 @@ export function TransactionsPanel({
     onChanged();
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (t: Transaction) => {
     const supabase = createClient();
-    await supabase.from('transactions').delete().eq('id', id);
+    if (t.transfer_group_id) {
+      // Un trasferimento e' una coppia di righe collegate: elimina entrambe
+      // insieme, altrimenti resterebbe una sola gamba e i saldi non
+      // tornerebbero piu' coerenti tra i due conti.
+      await supabase.rpc('delete_transfer', { p_transfer_group_id: t.transfer_group_id });
+    } else {
+      await supabase.from('transactions').delete().eq('id', t.id);
+    }
     onChanged();
   };
 
@@ -204,14 +211,17 @@ export function TransactionsPanel({
             {transactions.map((t) => (
               <tr key={t.id} className="border-t border-black/5 dark:border-white/5">
                 <td className="py-1.5 pr-2 whitespace-nowrap">{formatDate(t.occurred_on)}</td>
-                <td className="py-1.5 pr-2 capitalize">{t.category}</td>
+                <td className="py-1.5 pr-2 capitalize">
+                  {t.category}
+                  {t.transfer_group_id && <span className="opacity-50 text-xs"> (trasferimento)</span>}
+                </td>
                 <td className="py-1.5 pr-2 opacity-70">{t.description ?? '-'}</td>
                 <td className={`py-1.5 pr-2 text-right whitespace-nowrap ${t.type === 'income' ? 'text-positive' : 'text-negative'}`}>
                   {t.type === 'income' ? '+' : '-'}
                   {formatCurrency(Number(t.amount))}
                 </td>
                 <td className="py-1.5 text-right">
-                  <button onClick={() => handleDelete(t.id)} className="text-xs opacity-50 hover:opacity-100 hover:text-negative">
+                  <button onClick={() => handleDelete(t)} className="text-xs opacity-50 hover:opacity-100 hover:text-negative">
                     elimina
                   </button>
                 </td>

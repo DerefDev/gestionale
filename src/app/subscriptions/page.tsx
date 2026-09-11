@@ -4,13 +4,11 @@ import { AppShell } from '@/components/AppShell';
 import { SubscriptionsPanel } from '@/components/finance/SubscriptionsPanel';
 import { useAccounts } from '@/lib/hooks/useAccounts';
 import { useSubscriptions } from '@/lib/hooks/useSubscriptions';
-import { useCategories } from '@/lib/hooks/useCategories';
 import { useSimulatedDate } from '@/context/SimulatedDateProvider';
 
 export default function SubscriptionsPage() {
   const { accounts } = useAccounts();
   const { subscriptions, refresh } = useSubscriptions();
-  const { categories, refresh: refreshCategories } = useCategories();
   const { now } = useSimulatedDate();
 
   return (
@@ -22,14 +20,7 @@ export default function SubscriptionsPage() {
         disattivi un abbonamento invece di eliminarlo, resta comunque visibile nello storico per
         i tuoi grafici e statistiche.
       </p>
-      <SubscriptionsPanel
-        subscriptions={subscriptions}
-        accounts={accounts}
-        categories={categories}
-        now={now}
-        onChanged={refresh}
-        onCategoriesChanged={refreshCategories}
-      />
+      <SubscriptionsPanel subscriptions={subscriptions} accounts={accounts} now={now} onChanged={refresh} />
     </AppShell>
   );
 }

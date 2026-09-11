@@ -69,6 +69,13 @@ begin
     (new.id, 'altro', 'expense')
   on conflict (user_id, type, name) do nothing;
 
+  -- Conto predefinito "Banca": l'utente ha sempre almeno un conto pronto
+  -- all'uso subito dopo la registrazione, senza doverne creare uno a mano
+  -- prima di poter registrare la prima transazione o il primo cedolino.
+  insert into public.accounts (user_id, name, type, opening_balance, current_balance)
+  values (new.id, 'Banca', 'checking', 0, 0)
+  on conflict (user_id, name) do nothing;
+
   return new;
 end;
 $$;
@@ -103,9 +110,21 @@ create table if not exists public.transactions (
   category text not null default 'altro',
   description text,
   occurred_on date not null default current_date,
-  source text not null default 'manual' check (source in ('manual', 'payslip', 'subscription')),
+  source text not null default 'manual' check (source in ('manual', 'payslip', 'subscription', 'transfer', 'statement_import')),
+  -- Le due righe (uscita sul conto di origine, entrata su quello di
+  -- destinazione) generate da un trasferimento tra conti condividono questo
+  -- id, cosi' si possono riconoscere/eliminare insieme (vedi create_transfer
+  -- / delete_transfer piu' sotto). NULL per transazioni normali.
+  transfer_group_id uuid,
   created_at timestamptz not null default now()
 );
+
+-- Migrazione da versioni precedenti: allarga il vincolo su source e aggiunge
+-- transfer_group_id se mancano (no-op su un'installazione nuova).
+alter table public.transactions add column if not exists transfer_group_id uuid;
+alter table public.transactions drop constraint if exists transactions_source_check;
+alter table public.transactions add constraint transactions_source_check
+  check (source in ('manual', 'payslip', 'subscription', 'transfer', 'statement_import'));
 
 create table if not exists public.payslips (
   id uuid primary key default gen_random_uuid(),
@@ -182,6 +201,16 @@ create table if not exists public.subscriptions (
   created_at timestamptz not null default now()
 );
 
+-- Un abbonamento e' per definizione una spesa ricorrente: la categoria e'
+-- sempre "abbonamenti" (mai scelta libera come "svago"), sia lato client
+-- (SubscriptionsPanel non mostra piu' un selettore categoria) sia qui, come
+-- rete di sicurezza indipendente dal client. Corregge prima le eventuali
+-- righe esistenti con categoria diversa, cosi' il vincolo non fallisce su
+-- un'installazione gia' in uso.
+update public.subscriptions set category = 'abbonamenti' where category <> 'abbonamenti';
+alter table public.subscriptions drop constraint if exists subscriptions_category_check;
+alter table public.subscriptions add constraint subscriptions_category_check check (category = 'abbonamenti');
+
 -- Categorie personalizzabili di transazioni/abbonamenti, separate per
 -- entrata/uscita. `transactions.category`/`subscriptions.category` restano
 -- semplici colonne testo (non FK): questa tabella serve a popolare le scelte
@@ -209,8 +238,19 @@ cross join (
 ) as c(name, type)
 on conflict (user_id, type, name) do nothing;
 
+-- Conto predefinito "Banca" anche per utenti gia' esistenti (il trigger
+-- handle_new_user() copre solo i signUp futuri). Idempotente: salta gli
+-- utenti che hanno gia' un conto con questo nome.
+insert into public.accounts (user_id, name, type, opening_balance, current_balance)
+select u.id, 'Banca', 'checking', 0, 0
+from auth.users u
+where not exists (
+  select 1 from public.accounts a where a.user_id = u.id and a.name = 'Banca'
+);
+
 create index if not exists idx_transactions_user on public.transactions(user_id, occurred_on desc);
 create index if not exists idx_transactions_account on public.transactions(account_id);
+create index if not exists idx_transactions_transfer_group on public.transactions(transfer_group_id) where transfer_group_id is not null;
 create index if not exists idx_payslips_user on public.payslips(user_id, period_year, period_month);
 create index if not exists idx_subscriptions_user on public.subscriptions(user_id);
 create index if not exists idx_subscriptions_due on public.subscriptions(next_charge_date) where is_active;
@@ -410,6 +450,79 @@ end;
 $$;
 
 grant execute on function public.rollback_payslip(uuid) to authenticated;
+
+
+-- ------------------------------------------------------------------
+-- 7b. FUNZIONE: Trasferimento tra conti
+-- ------------------------------------------------------------------
+-- Un trasferimento e' modellato come una coppia di transazioni normali
+-- (uscita dal conto di origine, entrata su quello di destinazione, stesso
+-- importo, stessa data) cosi' che il saldo di entrambi i conti resti
+-- corretto tramite il trigger trg_transactions_balance_iud gia' esistente,
+-- senza bisogno di logica di calcolo saldo separata. transfer_group_id lega
+-- le due righe per poterle riconoscere e cancellare insieme.
+create or replace function public.create_transfer(
+  p_from_account uuid,
+  p_to_account uuid,
+  p_amount numeric,
+  p_occurred_on date default current_date,
+  p_description text default null
+)
+returns uuid
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_group_id uuid := gen_random_uuid();
+  v_from_name text;
+  v_to_name text;
+begin
+  if p_from_account = p_to_account then
+    raise exception 'Il conto di origine e il conto di destinazione devono essere diversi';
+  end if;
+  if p_amount is null or p_amount <= 0 then
+    raise exception 'L''importo del trasferimento deve essere positivo';
+  end if;
+
+  select name into v_from_name from public.accounts where id = p_from_account and user_id = auth.uid();
+  if not found then
+    raise exception 'Conto di origine non trovato';
+  end if;
+
+  select name into v_to_name from public.accounts where id = p_to_account and user_id = auth.uid();
+  if not found then
+    raise exception 'Conto di destinazione non trovato';
+  end if;
+
+  insert into public.transactions
+    (user_id, account_id, type, amount, category, description, occurred_on, source, transfer_group_id)
+  values
+    (auth.uid(), p_from_account, 'expense', p_amount, 'trasferimento',
+     coalesce(nullif(p_description, ''), 'Trasferimento a ' || v_to_name), p_occurred_on, 'transfer', v_group_id),
+    (auth.uid(), p_to_account, 'income', p_amount, 'trasferimento',
+     coalesce(nullif(p_description, ''), 'Trasferimento da ' || v_from_name), p_occurred_on, 'transfer', v_group_id);
+
+  return v_group_id;
+end;
+$$;
+
+grant execute on function public.create_transfer(uuid, uuid, numeric, date, text) to authenticated;
+
+-- Elimina entrambe le righe di un trasferimento in un colpo solo (usata al
+-- posto della semplice DELETE su una singola transazione, cosi' l'utente non
+-- si ritrova con una sola gamba del trasferimento e un saldo incoerente).
+create or replace function public.delete_transfer(p_transfer_group_id uuid)
+returns void
+language sql
+security invoker
+set search_path = public
+as $$
+  delete from public.transactions
+  where transfer_group_id = p_transfer_group_id and user_id = auth.uid();
+$$;
+
+grant execute on function public.delete_transfer(uuid) to authenticated;
 
 
 -- ------------------------------------------------------------------

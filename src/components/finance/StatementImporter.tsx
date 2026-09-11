@@ -1,0 +1,263 @@
+'use client';
+
+import { useState } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import { extractText } from '@/lib/ocr/parsePayslip';
+import { parseStatementExcel, parseStatementText, type ParsedStatementRow } from '@/lib/statements/parseStatement';
+import { CategorySelect } from './CategorySelect';
+import type { Account, Category, TransactionType } from '@/types/database.types';
+
+interface EditableRow extends ParsedStatementRow {
+  included: boolean;
+  category: string;
+}
+
+const EXCEL_EXTENSIONS = /\.(xlsx|xls|csv)$/i;
+
+function defaultCategoryFor(type: TransactionType, categories: Category[]): string {
+  return categories.find((c) => c.type === type)?.name ?? 'altro';
+}
+
+/**
+ * Importa in blocco le transazioni di un estratto conto su un conto scelto,
+ * sia da file Excel/CSV (l'export tipico delle banche) sia da foto/PDF via
+ * OCR (stessa pipeline client-side usata per i cedolini: nessun file lascia
+ * mai il browser). Il parsing di entrambi i formati è euristico, quindi il
+ * risultato è sempre una tabella editabile — riga per riga puoi correggere,
+ * escludere o ricategorizzare — prima di salvare qualunque cosa su Supabase.
+ */
+export function StatementImporter({
+  accounts,
+  categories,
+  onImported,
+  onCategoriesChanged,
+}: {
+  accounts: Account[];
+  categories: Category[];
+  onImported: () => void;
+  onCategoriesChanged: () => void;
+}) {
+  const [accountId, setAccountId] = useState(accounts[0]?.id ?? '');
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [rows, setRows] = useState<EditableRow[] | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleFile = async (file: File) => {
+    setError(null);
+    setRows(null);
+    setBusy(true);
+    setProgress(0);
+    try {
+      const isExcel = EXCEL_EXTENSIONS.test(file.name);
+      const parsed = isExcel ? await parseStatementExcel(file) : parseStatementText(await extractText(file, setProgress));
+
+      if (parsed.length === 0) {
+        setError(
+          'Non ho trovato transazioni riconoscibili in questo file. Prova un altro formato di esportazione, oppure verifica che il documento contenga righe con data e importo.'
+        );
+        return;
+      }
+
+      setRows(
+        parsed.map((r) => ({ ...r, included: true, category: defaultCategoryFor(r.type, categories) }))
+      );
+    } catch (err: any) {
+      setError(err.message ?? 'Errore durante la lettura del file.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateRow = (idx: number, patch: Partial<EditableRow>) => {
+    setRows((prev) => (prev ? prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)) : prev));
+  };
+
+  const includedCount = rows?.filter((r) => r.included).length ?? 0;
+
+  const handleImport = async () => {
+    if (!rows || !accountId) return;
+    setSaving(true);
+    setError(null);
+    const supabase = createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      setSaving(false);
+      setError('Sessione scaduta: effettua di nuovo il login.');
+      return;
+    }
+
+    const toInsert = rows
+      .filter((r) => r.included)
+      .map((r) => ({
+        user_id: user.id,
+        account_id: accountId,
+        type: r.type,
+        amount: r.amount,
+        category: r.category,
+        description: r.description || null,
+        occurred_on: r.occurredOn,
+        source: 'statement_import' as const,
+      }));
+
+    if (toInsert.length === 0) {
+      setSaving(false);
+      setError('Seleziona almeno una transazione da importare.');
+      return;
+    }
+
+    const { error: insertError } = await supabase.from('transactions').insert(toInsert);
+    setSaving(false);
+
+    if (insertError) {
+      setError(insertError.message);
+      return;
+    }
+
+    setRows(null);
+    onImported();
+  };
+
+  return (
+    <div className="card">
+      <h2 className="font-semibold text-sm mb-1">Importa estratto conto</h2>
+      <p className="text-xs opacity-60 mb-3">
+        Carica un file Excel/CSV esportato dalla tua banca, oppure una foto/PDF dell&apos;estratto
+        conto (lettura OCR, elaborata interamente nel browser). Controlla e correggi le
+        transazioni riconosciute prima di importarle: nessun dato viene salvato automaticamente.
+      </p>
+
+      <div className="grid grid-cols-2 gap-2 mb-3">
+        <div>
+          <label className="label">Conto di destinazione</label>
+          <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="label">File</label>
+          <label className="btn-secondary w-full cursor-pointer justify-center">
+            {busy ? `Elaborazione... ${Math.round(progress * 100)}%` : 'Scegli file'}
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv,image/*,application/pdf"
+              className="hidden"
+              disabled={busy || !accountId}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleFile(file);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </div>
+      </div>
+
+      {accounts.length === 0 && (
+        <p className="text-sm opacity-50">Crea prima un conto nella sezione Finanza.</p>
+      )}
+      {error && <p className="text-sm text-negative">{error}</p>}
+
+      {rows && rows.length > 0 && (
+        <div className="mt-2">
+          <div className="max-h-96 overflow-y-auto overflow-x-auto border border-black/10 dark:border-white/10 rounded-lg">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-card-light dark:bg-card-dark">
+                <tr className="text-left opacity-60 text-xs">
+                  <th className="py-1.5 px-2"></th>
+                  <th className="py-1.5 px-2">Data</th>
+                  <th className="py-1.5 px-2">Descrizione</th>
+                  <th className="py-1.5 px-2">Tipo</th>
+                  <th className="py-1.5 px-2">Categoria</th>
+                  <th className="py-1.5 px-2 text-right">Importo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, idx) => (
+                  <tr
+                    key={idx}
+                    className={`border-t border-black/5 dark:border-white/5 ${r.included ? '' : 'opacity-40'}`}
+                  >
+                    <td className="py-1 px-2">
+                      <input
+                        type="checkbox"
+                        checked={r.included}
+                        onChange={(e) => updateRow(idx, { included: e.target.checked })}
+                      />
+                    </td>
+                    <td className="py-1 px-2">
+                      <input
+                        type="date"
+                        className="input py-1 text-xs"
+                        value={r.occurredOn}
+                        onChange={(e) => updateRow(idx, { occurredOn: e.target.value })}
+                      />
+                    </td>
+                    <td className="py-1 px-2">
+                      <input
+                        className="input py-1 text-xs min-w-[10rem]"
+                        value={r.description}
+                        onChange={(e) => updateRow(idx, { description: e.target.value })}
+                      />
+                    </td>
+                    <td className="py-1 px-2">
+                      <select
+                        className="input py-1 text-xs"
+                        value={r.type}
+                        onChange={(e) => {
+                          const type = e.target.value as TransactionType;
+                          updateRow(idx, { type, category: defaultCategoryFor(type, categories) });
+                        }}
+                      >
+                        <option value="income">Entrata</option>
+                        <option value="expense">Uscita</option>
+                      </select>
+                    </td>
+                    <td className="py-1 px-2">
+                      <CategorySelect
+                        type={r.type}
+                        categories={categories}
+                        value={r.category}
+                        onChange={(name) => updateRow(idx, { category: name })}
+                        onCategoryCreated={onCategoriesChanged}
+                      />
+                    </td>
+                    <td className="py-1 px-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        className="input py-1 text-xs text-right"
+                        value={r.amount}
+                        onChange={(e) => updateRow(idx, { amount: parseFloat(e.target.value) || 0 })}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex items-center justify-between mt-3">
+            <p className="text-xs opacity-60">{includedCount} transazioni selezionate su {rows.length}</p>
+            <div className="flex gap-2">
+              <button onClick={() => setRows(null)} className="btn-secondary text-xs">
+                Annulla
+              </button>
+              <button onClick={handleImport} disabled={saving || includedCount === 0} className="btn-primary text-xs">
+                {saving ? 'Importazione...' : `Importa ${includedCount} transazioni`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -14,7 +14,7 @@
 
 export type AccountType = 'checking' | 'savings' | 'cash' | 'other';
 export type TransactionType = 'income' | 'expense';
-export type TransactionSource = 'manual' | 'payslip' | 'subscription';
+export type TransactionSource = 'manual' | 'payslip' | 'subscription' | 'transfer' | 'statement_import';
 
 export type Account = {
   id: string;
@@ -37,6 +37,8 @@ export type Transaction = {
   description: string | null;
   occurred_on: string; // date ISO
   source: TransactionSource;
+  /** Lega le due righe di un trasferimento tra conti (vedi create_transfer/delete_transfer). Null per transazioni normali. */
+  transfer_group_id: string | null;
   created_at: string;
 };
 
@@ -150,6 +152,17 @@ export type Database = {
       purge_user_data: { Args: Record<string, never>; Returns: void };
       delete_own_account: { Args: Record<string, never>; Returns: void };
       charge_my_due_subscriptions: { Args: { as_of?: string }; Returns: number };
+      create_transfer: {
+        Args: {
+          p_from_account: string;
+          p_to_account: string;
+          p_amount: number;
+          p_occurred_on?: string;
+          p_description?: string | null;
+        };
+        Returns: string;
+      };
+      delete_transfer: { Args: { p_transfer_group_id: string }; Returns: void };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

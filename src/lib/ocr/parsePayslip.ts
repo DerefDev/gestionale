@@ -219,7 +219,7 @@ export async function extractText(
   throw new Error('Formato non supportato: carica una foto (JPG/PNG) o un PDF del cedolino.');
 }
 
-function parseItalianNumber(raw: string): number {
+export function parseItalianNumber(raw: string): number {
   // "1.800,00" -> 1800.00
   return parseFloat(raw.replace(/\./g, '').replace(',', '.'));
 }
@@ -254,18 +254,28 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const net =
+  let net =
     matchAmount(normalized, [
       /netto\s+(?:a\s+)?pagare[:\s]*€?\s*([\d.,]+)/i,
       /netto\s+in\s+busta[:\s]*€?\s*([\d.,]+)/i,
       /totale\s+netto[:\s]*€?\s*([\d.,]+)/i,
     ]) ?? numberNearLabel(lines, /\bnetto\b/i, { lookaheadLines: 2 });
 
-  const gross = matchAmount(normalized, [
-    /totale\s+competenze[:\s]*€?\s*([\d.,]+)/i,
-    /lordo[:\s]*€?\s*([\d.,]+)/i,
-    /retribuzione\s+lorda[:\s]*€?\s*([\d.,]+)/i,
-  ]);
+  let gross =
+    matchAmount(normalized, [
+      /totale\s+competenze[:\s]*€?\s*([\d.,]+)/i,
+      /lordo[:\s]*€?\s*([\d.,]+)/i,
+      /retribuzione\s+lorda[:\s]*€?\s*([\d.,]+)/i,
+    ]) ?? numberNearLabel(lines, /totale\s+competenze|retribuzione\s+lorda|\blordo\b/i, { lookaheadLines: 2 });
+
+  // Sul cedolino il lordo e' sempre l'importo piu' alto (il netto ne e' una
+  // decurtazione dopo trattenute/imposte): se i pattern hanno per errore
+  // scambiato le due cifre (es. per un layout a colonne non previsto), questo
+  // controllo le rimette nell'ordine corretto invece di salvare un lordo
+  // inferiore al netto, che non avrebbe senso.
+  if (gross != null && net != null && gross < net) {
+    [gross, net] = [net, gross];
+  }
 
   // Le righe "FERIE GODUTE"/"ROL GODUTE"/"EX FESTIVITA' GODUTE" appartengono
   // alla tabella voci/competenze del mese (un dato diverso, non il saldo

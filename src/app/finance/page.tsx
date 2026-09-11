@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { AppShell } from '@/components/AppShell';
 import { AccountsPanel } from '@/components/finance/AccountsPanel';
 import { TransactionsPanel } from '@/components/finance/TransactionsPanel';
+import { TransferForm } from '@/components/finance/TransferForm';
+import { StatementImporter } from '@/components/finance/StatementImporter';
 import { IncomeDonut } from '@/components/charts/IncomeDonut';
 import { ExpensesDonut } from '@/components/charts/ExpensesDonut';
 import { IncomeExpenseBalanceDonut } from '@/components/charts/IncomeExpenseBalanceDonut';
@@ -84,8 +86,9 @@ export default function FinancePage() {
       </div>
 
       <div className="grid md:grid-cols-3 gap-4">
-        <div className="md:col-span-1">
+        <div className="md:col-span-1 space-y-4">
           <AccountsPanel accounts={accounts} onChanged={refreshAll} />
+          <TransferForm accounts={accounts} onChanged={refreshAll} />
         </div>
         <div className="md:col-span-2">
           <TransactionsPanel
@@ -98,6 +101,13 @@ export default function FinancePage() {
           />
         </div>
       </div>
+
+      <StatementImporter
+        accounts={accounts}
+        categories={categories}
+        onImported={refreshAll}
+        onCategoriesChanged={refreshCategories}
+      />
     </AppShell>
   );
 }
