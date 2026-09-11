@@ -196,9 +196,9 @@ export function TransactionsPanel({
         </form>
       )}
 
-      <div className="overflow-x-auto">
+      <div className="max-h-96 overflow-y-auto overflow-x-auto border border-black/10 dark:border-white/10 rounded-lg">
         <table className="w-full text-sm">
-          <thead>
+          <thead className="sticky top-0 bg-card-light dark:bg-card-dark">
             <tr className="text-left opacity-60 text-xs">
               <th className="py-1.5 pr-2">Data</th>
               <th className="py-1.5 pr-2">Categoria</th>
