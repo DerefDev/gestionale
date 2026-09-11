@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatCurrency, formatDate, toISODate } from '@/lib/format';
 import { friendlyDbErrorMessage } from '@/lib/supabase/errors';
-import type { Account, Subscription } from '@/types/database.types';
+import { CategorySelect } from './CategorySelect';
+import type { Account, Category, Subscription } from '@/types/database.types';
 
 function nextChargeDateFor(billingDay: number, from: Date): string {
   const candidate = new Date(from.getFullYear(), from.getMonth(), billingDay);
@@ -15,13 +16,17 @@ function nextChargeDateFor(billingDay: number, from: Date): string {
 export function SubscriptionsPanel({
   subscriptions,
   accounts,
+  categories,
   now,
   onChanged,
+  onCategoriesChanged,
 }: {
   subscriptions: Subscription[];
   accounts: Account[];
+  categories: Category[];
   now: Date;
   onChanged: () => void;
+  onCategoriesChanged: () => void;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
@@ -41,6 +46,16 @@ export function SubscriptionsPanel({
     if (!accountId && accounts[0]) setAccountId(accounts[0].id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accounts]);
+
+  // Se la categoria di default ("abbonamenti") e' stata rinominata/eliminata,
+  // passa alla prima categoria di spesa disponibile.
+  useEffect(() => {
+    if (categories.length > 0 && !categories.some((c) => c.type === 'expense' && c.name === category)) {
+      const first = categories.find((c) => c.type === 'expense');
+      if (first) setCategory(first.name);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categories]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -150,7 +165,13 @@ export function SubscriptionsPanel({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="label">Categoria</label>
-              <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} />
+              <CategorySelect
+                type="expense"
+                categories={categories}
+                value={category}
+                onChange={setCategory}
+                onCategoryCreated={onCategoriesChanged}
+              />
             </div>
             <div>
               <label className="label">Conto di addebito</label>
@@ -173,7 +194,14 @@ export function SubscriptionsPanel({
 
       <ul className="space-y-2">
         {subscriptions.map((s) => (
-          <SubscriptionRow key={s.id} subscription={s} accounts={accounts} onChanged={onChanged}>
+          <SubscriptionRow
+            key={s.id}
+            subscription={s}
+            accounts={accounts}
+            categories={categories}
+            onChanged={onChanged}
+            onCategoriesChanged={onCategoriesChanged}
+          >
             <button onClick={() => toggleActive(s)} className="text-xs underline opacity-70 hover:opacity-100">
               {s.is_active ? 'disattiva' : 'riattiva'}
             </button>
@@ -191,12 +219,16 @@ export function SubscriptionsPanel({
 function SubscriptionRow({
   subscription: s,
   accounts,
+  categories,
   onChanged,
+  onCategoriesChanged,
   children,
 }: {
   subscription: Subscription;
   accounts: Account[];
+  categories: Category[];
   onChanged: () => void;
+  onCategoriesChanged: () => void;
   children: React.ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -282,7 +314,13 @@ function SubscriptionRow({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="label">Categoria</label>
-              <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} />
+              <CategorySelect
+                type="expense"
+                categories={categories}
+                value={category}
+                onChange={setCategory}
+                onCategoryCreated={onCategoriesChanged}
+              />
             </div>
             <div>
               <label className="label">Conto di addebito</label>

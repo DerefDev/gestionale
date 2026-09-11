@@ -360,7 +360,36 @@ select * from cron.job_run_details order by start_time desc limit 20;
 Disattivare un abbonamento (pulsante "disattiva" nella pagina Abbonamenti) imposta
 `is_active = false` senza eliminare la riga: lo storico degli addebiti passati resta
 intatto per i grafici di analytics, e l'automazione notturna lo ignora finché non
-viene riattivato.
+viene riattivato. Il pulsante "elimina" invece cancella definitivamente la riga.
+
+### 4.8 Categorie personalizzabili
+
+Le categorie di transazioni/abbonamenti sono gestite in una tabella dedicata
+(`categories`, separata per entrate/uscite), non hardcoded nel codice. Si aggiungono al
+volo dal form stesso (opzione "+ Nuova categoria...") oppure da **Impostazioni →
+Categorie**, dove si possono anche eliminare. Ogni nuovo proprietario riceve un set di
+categorie di default alla registrazione (stipendio, affitto, spesa, ecc.).
+
+### 4.9 Vista per conto in Finanza
+
+Nella pagina Finanza un selettore in alto permette di passare dalla "Vista generale"
+(tutti i conti aggregati) a un singolo conto: grafici e lista transazioni si filtrano
+di conseguenza, e il form "Nuova transazione" precompila automaticamente quel conto
+come conto di destinazione.
+
+### 4.10 Grafici con zoom (Dashboard)
+
+I grafici a barre (mensile) e a linee (andamento saldo) nella Dashboard supportano
+pan (trascinamento) e zoom (rotellina/pinch) tramite `chartjs-plugin-zoom`, utile con
+molti mesi di storico; un pulsante "Reset zoom" riporta alla vista completa.
+
+### 4.11 Layout responsive
+
+L'app usa una sidebar di navigazione a sinistra, sempre visibile quando la finestra è
+più larga che alta (desktop, tablet in orizzontale); quando è più alta che larga
+(smartphone in verticale) diventa un pannello a scomparsa aperto da un pulsante
+hamburger. La decisione si basa sulle dimensioni reali della finestra (non un
+breakpoint fisso), quindi si adatta anche ridimensionando una finestra desktop.
 
 ---
 

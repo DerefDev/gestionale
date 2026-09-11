@@ -85,6 +85,14 @@ export type AppSettings = {
   created_at: string;
 };
 
+export type Category = {
+  id: string;
+  user_id: string;
+  name: string;
+  type: TransactionType;
+  created_at: string;
+};
+
 // NOTA: ogni tabella/vista include `Relationships: []` anche se qui non
 // modelliamo le foreign key: @supabase/postgrest-js richiede questo campo
 // per soddisfare il vincolo strutturale `GenericTable`/`GenericView`.
@@ -119,6 +127,12 @@ export type Database = {
         Row: AppSettings;
         Insert: Partial<AppSettings>;
         Update: Partial<AppSettings>;
+        Relationships: [];
+      };
+      categories: {
+        Row: Category;
+        Insert: Partial<Category>;
+        Update: Partial<Category>;
         Relationships: [];
       };
     };

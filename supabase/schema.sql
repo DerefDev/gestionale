@@ -42,8 +42,9 @@ drop policy if exists "app_settings_select_anyone" on public.app_settings;
 create policy "app_settings_select_anyone" on public.app_settings for select using (true);
 
 -- Trigger: al primo (e unico) signUp via Supabase Auth, marca l'owner come
--- registrato. security definer perche' deve scrivere su app_settings mentre
--- l'utente non ha ancora una sessione RLS-friendly durante il signUp stesso.
+-- registrato e semina le categorie di default (entrata/uscita). security
+-- definer perche' deve scrivere su app_settings/categories mentre l'utente
+-- non ha ancora una sessione RLS-friendly durante il signUp stesso.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -52,6 +53,22 @@ set search_path = public
 as $$
 begin
   update public.app_settings set owner_registered = true where id = true;
+
+  insert into public.categories (user_id, name, type)
+  values
+    (new.id, 'stipendio', 'income'),
+    (new.id, 'bonus', 'income'),
+    (new.id, 'rimborso', 'income'),
+    (new.id, 'altro', 'income'),
+    (new.id, 'affitto', 'expense'),
+    (new.id, 'spesa', 'expense'),
+    (new.id, 'trasporti', 'expense'),
+    (new.id, 'salute', 'expense'),
+    (new.id, 'svago', 'expense'),
+    (new.id, 'abbonamenti', 'expense'),
+    (new.id, 'altro', 'expense')
+  on conflict (user_id, type, name) do nothing;
+
   return new;
 end;
 $$;
@@ -154,11 +171,39 @@ create table if not exists public.subscriptions (
   created_at timestamptz not null default now()
 );
 
+-- Categorie personalizzabili di transazioni/abbonamenti, separate per
+-- entrata/uscita. `transactions.category`/`subscriptions.category` restano
+-- semplici colonne testo (non FK): questa tabella serve a popolare le scelte
+-- nei form e a permettere di aggiungerne di nuove, senza dover migrare le
+-- righe esistenti se una categoria viene rinominata o rimossa altrove.
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  type text not null check (type in ('income', 'expense')),
+  created_at timestamptz not null default now(),
+  unique (user_id, type, name)
+);
+
+-- Semina le categorie di default anche per utenti gia' esistenti (il
+-- trigger handle_new_user() copre solo i signUp futuri). Idempotente.
+insert into public.categories (user_id, name, type)
+select u.id, c.name, c.type
+from auth.users u
+cross join (
+  values
+    ('stipendio', 'income'), ('bonus', 'income'), ('rimborso', 'income'), ('altro', 'income'),
+    ('affitto', 'expense'), ('spesa', 'expense'), ('trasporti', 'expense'), ('salute', 'expense'),
+    ('svago', 'expense'), ('abbonamenti', 'expense'), ('altro', 'expense')
+) as c(name, type)
+on conflict (user_id, type, name) do nothing;
+
 create index if not exists idx_transactions_user on public.transactions(user_id, occurred_on desc);
 create index if not exists idx_transactions_account on public.transactions(account_id);
 create index if not exists idx_payslips_user on public.payslips(user_id, period_year, period_month);
 create index if not exists idx_subscriptions_user on public.subscriptions(user_id);
 create index if not exists idx_subscriptions_due on public.subscriptions(next_charge_date) where is_active;
+create index if not exists idx_categories_user_type on public.categories(user_id, type);
 
 -- Nomi univoci per utente: niente due conti (o due abbonamenti) con lo
 -- stesso nome per lo stesso proprietario. Un indice UNIQUE (non una CHECK)
@@ -236,6 +281,16 @@ create policy "subscriptions_insert_own" on public.subscriptions for insert with
 create policy "subscriptions_update_own" on public.subscriptions for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "subscriptions_delete_own" on public.subscriptions for delete using (auth.uid() = user_id);
 
+alter table public.categories enable row level security;
+drop policy if exists "categories_select_own" on public.categories;
+drop policy if exists "categories_insert_own" on public.categories;
+drop policy if exists "categories_update_own" on public.categories;
+drop policy if exists "categories_delete_own" on public.categories;
+create policy "categories_select_own" on public.categories for select using (auth.uid() = user_id);
+create policy "categories_insert_own" on public.categories for insert with check (auth.uid() = user_id);
+create policy "categories_update_own" on public.categories for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "categories_delete_own" on public.categories for delete using (auth.uid() = user_id);
+
 
 -- ------------------------------------------------------------------
 -- 5. GRANT (privilegi SQL di base, indipendenti dalle policy RLS sopra)
@@ -254,6 +309,7 @@ grant select, insert, update, delete on public.accounts to authenticated;
 grant select, insert, update, delete on public.transactions to authenticated;
 grant select, insert, update, delete on public.payslips to authenticated;
 grant select, insert, update, delete on public.subscriptions to authenticated;
+grant select, insert, update, delete on public.categories to authenticated;
 -- app_settings: letto anche da utenti anonimi (schermate /login e /setup,
 -- prima ancora di autenticarsi) per capire se mostrare Login o Setup.
 grant select on public.app_settings to anon, authenticated;

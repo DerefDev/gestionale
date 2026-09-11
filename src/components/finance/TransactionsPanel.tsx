@@ -3,25 +3,31 @@
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { formatCurrency, formatDate, toISODate } from '@/lib/format';
-import type { Account, Transaction, TransactionType } from '@/types/database.types';
-
-const CATEGORIES = ['stipendio', 'affitto', 'spesa', 'trasporti', 'abbonamenti', 'salute', 'svago', 'altro'];
+import { CategorySelect } from './CategorySelect';
+import type { Account, Category, Transaction, TransactionType } from '@/types/database.types';
 
 export function TransactionsPanel({
   transactions,
   accounts,
+  categories,
+  defaultAccountId,
   onChanged,
+  onCategoriesChanged,
 }: {
   transactions: Transaction[];
   accounts: Account[];
+  categories: Category[];
+  /** Conto preselezionato (es. quello filtrato in Finanza): se impostato, il form parte già su questo conto. */
+  defaultAccountId?: string;
   onChanged: () => void;
+  onCategoriesChanged: () => void;
 }) {
   const [showForm, setShowForm] = useState(false);
   const [type, setType] = useState<TransactionType>('expense');
   const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [category, setCategory] = useState('');
   const [description, setDescription] = useState('');
-  const [accountId, setAccountId] = useState(accounts[0]?.id ?? '');
+  const [accountId, setAccountId] = useState(defaultAccountId ?? accounts[0]?.id ?? '');
   const [occurredOn, setOccurredOn] = useState(toISODate(new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +41,25 @@ export function TransactionsPanel({
     if (!accountId && accounts[0]) setAccountId(accounts[0].id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accounts]);
+
+  // Quando in Finanza viene selezionato un conto specifico (o si torna alla
+  // vista generale), il form di una nuova transazione si allinea di
+  // conseguenza invece di restare sul conto scelto in precedenza.
+  useEffect(() => {
+    if (defaultAccountId) setAccountId(defaultAccountId);
+  }, [defaultAccountId]);
+
+  // Se non c'e' ancora una categoria selezionata, o quella selezionata non
+  // appartiene piu' al tipo corrente (dopo aver cambiato Entrata/Uscita),
+  // seleziona la prima categoria disponibile per quel tipo.
+  useEffect(() => {
+    const stillValid = categories.some((c) => c.type === type && c.name === category);
+    if (!stillValid) {
+      const first = categories.find((c) => c.type === type);
+      setCategory(first?.name ?? '');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type, categories]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,13 +148,13 @@ export function TransactionsPanel({
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="label">Categoria</label>
-              <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <CategorySelect
+                type={type}
+                categories={categories}
+                value={category}
+                onChange={setCategory}
+                onCategoryCreated={onCategoriesChanged}
+              />
             </div>
             <div>
               <label className="label">Data</label>

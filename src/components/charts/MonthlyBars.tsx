@@ -1,11 +1,18 @@
 'use client';
 
+import { useRef } from 'react';
 import 'chart.js/auto';
+import { Chart as ChartJS } from 'chart.js';
+import zoomPlugin from 'chartjs-plugin-zoom';
 import { Bar } from 'react-chartjs-2';
 import type { Transaction } from '@/types/database.types';
 import { formatCurrency } from '@/lib/format';
 
-export function MonthlyBars({ transactions }: { transactions: Transaction[] }) {
+ChartJS.register(zoomPlugin);
+
+export function MonthlyBars({ transactions, zoomable = false }: { transactions: Transaction[]; zoomable?: boolean }) {
+  const chartRef = useRef<ChartJS<'bar'>>(null);
+
   const byMonth = new Map<string, { income: number; expense: number }>();
 
   for (const t of transactions) {
@@ -25,22 +32,41 @@ export function MonthlyBars({ transactions }: { transactions: Transaction[] }) {
   }
 
   return (
-    <Bar
-      data={{
-        labels: labels.map((l) => formatMonthLabel(l)),
-        datasets: [
-          { label: 'Entrate', data: income, backgroundColor: '#16A34A' },
-          { label: 'Uscite', data: expense, backgroundColor: '#DC2626' },
-        ],
-      }}
-      options={{
-        plugins: {
-          legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } },
-          tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${formatCurrency(ctx.parsed.y ?? 0)}` } },
-        },
-        scales: { y: { beginAtZero: true } },
-      }}
-    />
+    <div>
+      {zoomable && (
+        <button
+          type="button"
+          onClick={() => chartRef.current?.resetZoom()}
+          className="text-xs underline opacity-60 hover:opacity-100 mb-1 float-right"
+        >
+          Reset zoom
+        </button>
+      )}
+      <Bar
+        ref={chartRef}
+        data={{
+          labels: labels.map((l) => formatMonthLabel(l)),
+          datasets: [
+            { label: 'Entrate', data: income, backgroundColor: '#16A34A', minBarLength: 3 },
+            { label: 'Uscite', data: expense, backgroundColor: '#DC2626', minBarLength: 3 },
+          ],
+        }}
+        options={{
+          plugins: {
+            legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } },
+            tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${formatCurrency(ctx.parsed.y ?? 0)}` } },
+            zoom: zoomable
+              ? {
+                  pan: { enabled: true, mode: 'x' },
+                  zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x' },
+                  limits: { x: { minRange: 3 } },
+                }
+              : undefined,
+          },
+          scales: { y: { beginAtZero: true } },
+        }}
+      />
+    </div>
   );
 }
 
