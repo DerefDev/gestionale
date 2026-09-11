@@ -223,9 +223,17 @@ export function TransactionsPanel({
                 <td className="py-1.5 pr-2 whitespace-nowrap">{formatDate(t.occurred_on)}</td>
                 <td className="py-1.5 pr-2 capitalize">
                   {t.category}
-                  {t.transfer_group_id && <span className="opacity-50 text-xs"> (trasferimento)</span>}
+                  {t.transfer_group_id && <span className="text-black/50 dark:text-white/50 text-xs"> (trasferimento)</span>}
                 </td>
-                <td className="py-1.5 pr-2 opacity-70">{t.description ?? '-'}</td>
+                {/*
+                  text-black/70 invece di "opacity-70": opacity crea un layer di
+                  compositing separato per la cella, che in alcuni browser puo'
+                  essere disegnato SOPRA l'intestazione sticky durante lo scroll
+                  (lo stesso problema gia' risolto sopra per l'intestazione stessa) -
+                  qui e' ancora piu' visibile perche' e' proprio la colonna sotto
+                  "Descrizione" a scorrere.
+                */}
+                <td className="py-1.5 pr-2 text-black/70 dark:text-white/70">{t.description ?? '-'}</td>
                 <td className={`py-1.5 pr-2 text-right whitespace-nowrap ${t.type === 'income' ? 'text-positive' : 'text-negative'}`}>
                   {t.type === 'income' ? '+' : '-'}
                   {formatCurrency(Number(t.amount))}
