@@ -539,6 +539,13 @@ begin
   delete from public.subscriptions where user_id = auth.uid();
   delete from public.transactions where user_id = auth.uid();
   delete from public.accounts where user_id = auth.uid();
+
+  -- Il reset riporta l'utente esattamente allo stato di un account appena
+  -- registrato (vedi handle_new_user()): un solo conto di default "Banca",
+  -- vuoto, cosi' l'app resta subito utilizzabile senza dover creare un
+  -- conto a mano dopo ogni reset.
+  insert into public.accounts (user_id, name, type, opening_balance, current_balance)
+  values (auth.uid(), 'Banca', 'checking', 0, 0);
 end;
 $$;
 

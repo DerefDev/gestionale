@@ -291,8 +291,10 @@ In **Impostazioni → Zona pericolosa**, il pulsante rosso "RESET TOTALE DATABAS
 un modal che richiede di digitare esattamente `CANCELLA TUTTO` prima di abilitare la
 conferma. Alla conferma, l'app chiama la funzione Postgres `purge_user_data()`, che
 cancella (in ordine sicuro rispetto ai vincoli di chiave esterna) tutti i cedolini, gli
-abbonamenti, le transazioni e i conti dell'utente corrente. **L'account di login
-(email/password) non viene toccato**: puoi continuare a usare l'app da zero.
+abbonamenti, le transazioni e i conti dell'utente corrente, e ricrea subito dopo il
+conto di default "Banca" (vuoto, saldo zero) — esattamente lo stato di un account
+appena registrato. **L'account di login (email/password) non viene toccato**: puoi
+continuare a usare l'app da zero, senza dover creare un conto a mano.
 
 Questa funzione è disponibile sia in Produzione sia in Test, proprio per permetterti
 di ripulire i dati di prova senza dover ricreare l'intero progetto Supabase.
