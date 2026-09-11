@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { extractText } from '@/lib/ocr/parsePayslip';
 import { parseStatementExcel, parseStatementText, type ParsedStatementRow } from '@/lib/statements/parseStatement';
@@ -43,6 +43,15 @@ export function StatementImporter({
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<EditableRow[] | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Se il componente monta prima che useAccounts() finisca il fetch, lo
+  // state iniziale resta '' per sempre (il <select> mostra comunque il primo
+  // conto per default del browser, ma internamente accountId resta vuoto).
+  // Appena accounts arriva, sincronizza accountId se non e' stato ancora impostato.
+  useEffect(() => {
+    if (!accountId && accounts[0]) setAccountId(accounts[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accounts]);
 
   const handleFile = async (file: File) => {
     setError(null);

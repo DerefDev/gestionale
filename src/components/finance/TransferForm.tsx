@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toISODate } from '@/lib/format';
 import type { Account } from '@/types/database.types';
@@ -20,6 +20,18 @@ export function TransferForm({ accounts, onChanged }: { accounts: Account[]; onC
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Se il componente monta prima che useAccounts() finisca il fetch, gli
+  // state iniziali restano '' per sempre (i <select> mostrano comunque il
+  // primo/secondo conto per default del browser, ma internamente
+  // fromAccountId/toAccountId restano vuoti): handleTransfer mostrerebbe
+  // "Seleziona entrambi i conti" anche con entrambi i <select> visibilmente
+  // compilati. Appena accounts arriva, sincronizza gli id non ancora impostati.
+  useEffect(() => {
+    if (!fromAccountId && accounts[0]) setFromAccountId(accounts[0].id);
+    if (!toAccountId && (accounts[1] ?? accounts[0])) setToAccountId((accounts[1] ?? accounts[0]).id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accounts]);
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
