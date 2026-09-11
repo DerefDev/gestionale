@@ -43,8 +43,8 @@ export function PayslipList({ payslips, onChanged }: { payslips: Payslip[]; onCh
             <tr className="text-left opacity-60 text-xs">
               <th className="py-1.5 pr-2">Periodo</th>
               <th className="py-1.5 pr-2 text-right">Netto</th>
-              <th className="py-1.5 pr-2 text-right">Ferie</th>
-              <th className="py-1.5 pr-2 text-right">ROL</th>
+              <th className="py-1.5 pr-2 text-right">Ferie residue</th>
+              <th className="py-1.5 pr-2 text-right">ROL residuo</th>
               <th className="py-1.5"></th>
             </tr>
           </thead>
@@ -55,8 +55,8 @@ export function PayslipList({ payslips, onChanged }: { payslips: Payslip[]; onCh
                   {formatMonthYear(p.period_month, p.period_year)}
                 </td>
                 <td className="py-1.5 pr-2 text-right whitespace-nowrap">{formatCurrency(Number(p.net))}</td>
-                <td className="py-1.5 pr-2 text-right whitespace-nowrap">+{Number(p.ferie_accrued).toFixed(2)} gg</td>
-                <td className="py-1.5 pr-2 text-right whitespace-nowrap">+{Number(p.rol_accrued).toFixed(2)} h</td>
+                <td className="py-1.5 pr-2 text-right whitespace-nowrap">{Number(p.ferie_balance).toFixed(2)} gg</td>
+                <td className="py-1.5 pr-2 text-right whitespace-nowrap">{Number(p.rol_balance).toFixed(2)} h</td>
                 <td className="py-1.5 text-right">
                   <button
                     onClick={() => handleRollback(p)}

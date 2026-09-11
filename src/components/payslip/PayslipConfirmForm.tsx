@@ -5,27 +5,37 @@ import { createClient } from '@/lib/supabase/client';
 import { toISODate } from '@/lib/format';
 import { DEMO_PAYSLIP, monthlyFerieAccrual, monthlyRolAccrual } from '@/lib/hr/ccnlTerziario';
 import { INJECT_DEMO_PAYSLIP_FLAG } from '@/components/DevToolbar';
-import type { Account } from '@/types/database.types';
+import type { Account, LeaveBalance } from '@/types/database.types';
 import type { ParsedPayslipFields } from '@/lib/ocr/parsePayslip';
 
 interface FormState {
   net: string;
   gross: string;
-  ferieAccrued: string;
-  rolAccrued: string;
+  ferieBalance: string;
+  rolBalance: string;
   mensilita: string;
   periodMonth: string;
   periodYear: string;
   accountId: string;
 }
 
-function emptyState(accounts: Account[]): FormState {
+/**
+ * Stato iniziale del form per un nuovo cedolino. ferieBalance/rolBalance
+ * partono da "ultimo saldo noto + maturazione mensile CCNL stimata" come
+ * SUGGERIMENTO di partenza (non e' detto sia esatto: il cedolino reale
+ * riporta il saldo residuo effettivo, che tiene conto anche delle ferie/ROL
+ * effettivamente goduti nel mese, cosa che l'app non puo' prevedere) -
+ * l'utente lo corregge sempre guardando il proprio cedolino.
+ */
+function emptyState(accounts: Account[], leaveBalance: LeaveBalance | null): FormState {
   const now = new Date();
+  const estimatedFerie = Number(leaveBalance?.ferie_balance ?? 0) + monthlyFerieAccrual();
+  const estimatedRol = Number(leaveBalance?.rol_balance ?? 0) + monthlyRolAccrual();
   return {
     net: '',
     gross: '',
-    ferieAccrued: String(monthlyFerieAccrual()),
-    rolAccrued: String(monthlyRolAccrual()),
+    ferieBalance: String(Math.round(estimatedFerie * 100) / 100),
+    rolBalance: String(Math.round(estimatedRol * 100) / 100),
     mensilita: '14',
     periodMonth: String(now.getMonth() + 1),
     periodYear: String(now.getFullYear()),
@@ -35,14 +45,16 @@ function emptyState(accounts: Account[]): FormState {
 
 export function PayslipConfirmForm({
   accounts,
+  leaveBalance,
   extracted,
   onSaved,
 }: {
   accounts: Account[];
+  leaveBalance: LeaveBalance | null;
   extracted: { fields: ParsedPayslipFields; rawText: string } | null;
   onSaved: () => void;
 }) {
-  const [form, setForm] = useState<FormState>(() => emptyState(accounts));
+  const [form, setForm] = useState<FormState>(() => emptyState(accounts, leaveBalance));
   const [rawOcrText, setRawOcrText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,8 +87,8 @@ export function PayslipConfirmForm({
       ...f,
       net: fields.net != null ? String(fields.net) : f.net,
       gross: fields.gross != null ? String(fields.gross) : f.gross,
-      ferieAccrued: fields.ferieAccrued != null ? String(fields.ferieAccrued) : f.ferieAccrued,
-      rolAccrued: fields.rolAccrued != null ? String(fields.rolAccrued) : f.rolAccrued,
+      ferieBalance: fields.ferieBalance != null ? String(fields.ferieBalance) : f.ferieBalance,
+      rolBalance: fields.rolBalance != null ? String(fields.rolBalance) : f.rolBalance,
       periodMonth: fields.periodMonth != null ? String(fields.periodMonth) : f.periodMonth,
       periodYear: fields.periodYear != null ? String(fields.periodYear) : f.periodYear,
     }));
@@ -90,8 +102,8 @@ export function PayslipConfirmForm({
       ...f,
       net: String(DEMO_PAYSLIP.net),
       gross: String(DEMO_PAYSLIP.gross),
-      ferieAccrued: String(DEMO_PAYSLIP.ferieAccrued),
-      rolAccrued: String(DEMO_PAYSLIP.rolAccrued),
+      ferieBalance: String(DEMO_PAYSLIP.ferieBalance),
+      rolBalance: String(DEMO_PAYSLIP.rolBalance),
       mensilita: String(DEMO_PAYSLIP.mensilita),
       periodMonth: String(now.getMonth() + 1),
       periodYear: String(now.getFullYear()),
@@ -158,8 +170,8 @@ export function PayslipConfirmForm({
       gross: form.gross ? parseFloat(form.gross) : null,
       net,
       mensilita: parseInt(form.mensilita, 10),
-      ferie_accrued: parseFloat(form.ferieAccrued) || 0,
-      rol_accrued: parseFloat(form.rolAccrued) || 0,
+      ferie_balance: parseFloat(form.ferieBalance) || 0,
+      rol_balance: parseFloat(form.rolBalance) || 0,
       account_id: form.accountId,
       transaction_id: transaction.id,
       raw_ocr_text: rawOcrText,
@@ -176,7 +188,7 @@ export function PayslipConfirmForm({
     }
 
     setSuccess(true);
-    setForm(emptyState(accounts));
+    setForm(emptyState(accounts, leaveBalance));
     setRawOcrText(null);
     onSaved();
   };
@@ -246,24 +258,30 @@ export function PayslipConfirmForm({
 
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="label">Ferie maturate (gg)</label>
+            <label className="label">Ferie residue (gg)</label>
             <input
               type="number"
               step="0.01"
               className="input"
-              value={form.ferieAccrued}
-              onChange={(e) => setForm({ ...form, ferieAccrued: e.target.value })}
+              value={form.ferieBalance}
+              onChange={(e) => setForm({ ...form, ferieBalance: e.target.value })}
             />
+            <p className="text-[10px] opacity-50 mt-0.5">
+              Saldo totale residuo indicato sul cedolino, non un incremento.
+            </p>
           </div>
           <div>
-            <label className="label">ROL/Ex-Fest. maturate (h)</label>
+            <label className="label">ROL/Ex-Fest. residui (h)</label>
             <input
               type="number"
               step="0.01"
               className="input"
-              value={form.rolAccrued}
-              onChange={(e) => setForm({ ...form, rolAccrued: e.target.value })}
+              value={form.rolBalance}
+              onChange={(e) => setForm({ ...form, rolBalance: e.target.value })}
             />
+            <p className="text-[10px] opacity-50 mt-0.5">
+              Saldo totale residuo indicato sul cedolino, non un incremento.
+            </p>
           </div>
         </div>
 

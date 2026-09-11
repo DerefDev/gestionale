@@ -48,8 +48,10 @@ export type Payslip = {
   gross: number | null;
   net: number;
   mensilita: number;
-  ferie_accrued: number;
-  rol_accrued: number;
+  // Saldo ASSOLUTO letto dal cedolino a questa data (es. "residui"), non un
+  // incremento da sommare - vedi commento su leave_balances in schema.sql.
+  ferie_balance: number;
+  rol_balance: number;
   transaction_id: string | null;
   account_id: string;
   raw_ocr_text: string | null;

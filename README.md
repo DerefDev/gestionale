@@ -259,8 +259,8 @@ Quando `NEXT_PUBLIC_ENABLE_TEST_MODE=true`, in basso a destra compare un pannell
   dal client per nessun motivo (permessi `EXECUTE` revocati a `authenticated`/`anon`).
 - **Inietta Cedolino Demo**: ti porta sulla pagina "Cedolini & Ferie" e pre-compila
   il form di conferma con i dati del cedolino dimostrativo del Terziario (Netto
-  1.800€, Ferie +2,16 gg, ROL +5,33 h) — utile per testare rapidamente il flusso
-  completo senza caricare un file reale.
+  1.800€, Ferie residue 2,16 gg, ROL residuo 5,33 h) — utile per testare rapidamente
+  il flusso completo senza caricare un file reale.
 
 La Dev Toolbar **non viene mai renderizzata in Produzione**: è condizionata
 interamente da `NEXT_PUBLIC_ENABLE_TEST_MODE`, che nel `.env.production` è impostato
@@ -277,10 +277,13 @@ un'unica operazione:
 2. Elimina la riga `payslips`.
 3. Elimina la transazione di accredito collegata.
 
-Il saldo ferie/ROL (vista `leave_balances`, somma di tutti i `ferie_accrued`/
-`rol_accrued` dei cedolini registrati) si ricalcola automaticamente perché è una
-vista, non un contatore denormalizzato: appena il cedolino sparisce, sparisce anche
-il suo contributo al saldo.
+Il saldo ferie/ROL (vista `leave_balances`) riflette sempre l'**ultimo cedolino
+registrato** (per periodo), non una somma: `payslips.ferie_balance`/`rol_balance`
+sono già il saldo residuo assoluto letto dal cedolino (i cedolini italiani riportano
+un riepilogo cumulativo Maturati/Goduti/Residui dall'assunzione, non un incremento
+mensile da sommare). Se elimini l'ultimo cedolino con "rollback", il saldo torna
+automaticamente a quello del cedolino precedente, perché la vista non è un
+contatore denormalizzato ma una query sempre calcolata al volo.
 
 ### 4.3 Reset totale del database (sicuro)
 
@@ -411,10 +414,25 @@ npm run lint      # ESLint
 
 ---
 
-## 7. Parametri CCNL e disclaimer
+## 7. Modello dati ferie/ROL, parametri CCNL e disclaimer
 
-I calcoli di maturazione ferie/ROL (`src/lib/hr/ccnlTerziario.ts`) usano i seguenti
-parametri, coerenti con l'uso più comune nei cedolini del **CCNL Terziario,
+### 7.1 Saldo assoluto, non incremento
+
+Ogni cedolino salvato registra `ferie_balance`/`rol_balance`: il **saldo residuo
+assoluto** così come appare sul cedolino reale (i cedolini italiani riportano quasi
+sempre un riepilogo Maturati/Goduti/Residui cumulativo dall'assunzione, non "quanto
+è maturato questo mese"). Il saldo mostrato nell'app (vista `leave_balances`) è
+semplicemente il valore dell'**ultimo cedolino registrato** per periodo — non una
+somma di tutti i cedolini. Quando registri un nuovo cedolino, l'app pre-compila
+ferie/ROL con una stima ("ultimo saldo noto + maturazione mensile CCNL"), ma va
+sempre corretta guardando il valore reale sul documento, perché l'app non può sapere
+quante ferie/ROL hai effettivamente goduto nel frattempo.
+
+### 7.2 Parametri CCNL
+
+I calcoli di maturazione mensile stimata (`src/lib/hr/ccnlTerziario.ts`, usati per la
+proiezione time-travel e per pre-compilare il form di un nuovo cedolino) usano i
+seguenti parametri, coerenti con l'uso più comune nei cedolini del **CCNL Terziario,
 Distribuzione e Servizi** (tempo indeterminato, 14 mensilità):
 
 - **Ferie**: 26 giorni lavorativi annui → maturazione mensile ≈ **2,16 giorni**
@@ -424,10 +442,25 @@ Distribuzione e Servizi** (tempo indeterminato, 14 mensilità):
 
 ⚠️ **I CCNL di categoria fissano un monte ore/giorni annuo, ma il valore esatto può
 variare** in base al livello di inquadramento, alla contrattazione integrativa
-aziendale e agli accordi di secondo livello. Verifica sempre questi valori contro il
+aziendale e agli accordi di secondo livello — un cedolino reale usato per calibrare
+l'estrazione OCR di questo progetto mostrava, ad esempio, una maturazione ferie
+effettiva più alta di quella qui sopra. Verifica sempre questi valori contro il
 CCNL/cedolino reale della tua azienda. Se necessario, modifica **solo** le costanti
 in `CCNL_TERZIARIO` (`src/lib/hr/ccnlTerziario.ts`): tutto il resto dell'app le
 consuma senza bisogno di altre modifiche.
+
+### 7.3 Estrazione OCR di ferie/ROL da cedolini a tabella
+
+Molti software paghe italiani (es. Ranocchi Software, Zucchetti) stampano il
+cedolino come un modulo a tabella dove etichetta e valore possono finire lontani
+nel testo estratto "grezzo" da un PDF, anche se sono visivamente sulla stessa riga.
+`extractTextFromPdf` (`src/lib/ocr/parsePayslip.ts`) raggruppa gli elementi di testo
+per coordinata Y prima di cercare i pattern, così l'estrazione segue il layout
+visivo riga per riga invece dell'ordine (spesso diverso) del content stream del PDF.
+Per ferie/ROL, cerca il numero **più a destra** sulla riga dell'etichetta (o, se
+quella riga non ne ha, sulla riga immediatamente successiva): nelle tabelle
+Maturati/Goduti/Residui è tipicamente la colonna Residui quella più a destra, che è
+esattamente il saldo assoluto che questo modello dati si aspetta.
 
 L'estrazione OCR dei cedolini è euristica (basata su pattern regex comuni ai
 software paghe italiani) e va sempre verificata/corretta nel form di conferma prima

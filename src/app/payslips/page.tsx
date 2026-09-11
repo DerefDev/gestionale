@@ -34,6 +34,7 @@ export default function PayslipsPage() {
           <PayslipUploader onExtracted={(fields, rawText) => setExtracted({ fields, rawText })} />
           <PayslipConfirmForm
             accounts={accounts}
+            leaveBalance={leaveBalance}
             extracted={extracted}
             onSaved={() => {
               setExtracted(null);

@@ -5,11 +5,17 @@
 // valori esatti di ROL/ex-festivita' possono variare leggermente in base al
 // livello, alla contrattazione integrativa aziendale e agli accordi di
 // secondo livello. Le costanti qui sotto usano i valori piu' comunemente
-// applicati nei cedolini del Terziario e riproducono ESATTAMENTE i valori
-// del cedolino demo richiesto (Ferie +2.16gg, ROL +5.33h al mese). Verificale
-// sempre contro il CCNL/cedolino reale della tua azienda e, se necessario,
-// aggiorna solo queste costanti: il resto dell'app le consuma senza altre
-// modifiche.
+// applicati nei cedolini del Terziario. Verificale sempre contro il
+// CCNL/cedolino reale della tua azienda e, se necessario, aggiorna solo
+// queste costanti: il resto dell'app le consuma senza altre modifiche.
+//
+// NOTA SUL MODELLO DATI: i cedolini italiani riportano ferie/ROL come saldo
+// CUMULATIVO (Maturati/Goduti/Residui dall'assunzione), non come
+// maturazione del singolo mese. Le funzioni monthlyFerieAccrual()/
+// monthlyRolAccrual() sotto restano utili SOLO per proiettare in avanti un
+// saldo noto (projectLeaveBalance, usata dal time-travel della Dev
+// Toolbar) - il valore salvato per ogni cedolino (Payslip.ferie_balance/
+// rol_balance) e' invece il saldo assoluto letto dal cedolino stesso.
 
 export const CCNL_TERZIARIO = {
   mensilita: 14,
@@ -59,14 +65,18 @@ export function projectLeaveBalance(params: {
   };
 }
 
-/** Dati del cedolino demo del Terziario usati dal pulsante "Inietta Cedolino Demo". */
+/**
+ * Dati del cedolino demo del Terziario usati dal pulsante "Inietta Cedolino
+ * Demo". ferieBalance/rolBalance qui sono saldi RESIDUI di esempio (non un
+ * incremento mensile): rappresentano un dipendente alle prime buste paga.
+ */
 export const DEMO_PAYSLIP = {
   net: 1800,
   gross: 2350,
   mensilita: CCNL_TERZIARIO.mensilita,
-  ferieAccrued: 2.16,
-  rolAccrued: 5.33,
+  ferieBalance: 2.16,
+  rolBalance: 5.33,
   rawOcrText:
-    'BUSTA PAGA DIMOSTRATIVA - CCNL TERZIARIO DISTRIBUZIONE E SERVIZI\n' +
-    'NETTO A PAGARE: 1.800,00\nFERIE MATURATE NEL MESE: 2,16\nROL/EX FEST. MATURATI NEL MESE: 5,33',
+    'CEDOLINO DIMOSTRATIVO - CCNL TERZIARIO DISTRIBUZIONE E SERVIZI\n' +
+    'NETTO: 1.800,00\nFERIE RESIDUE: 2,16\nROL/EX FEST. RESIDUI: 5,33',
 };

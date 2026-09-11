@@ -98,8 +98,13 @@ create table if not exists public.payslips (
   gross numeric(12,2),
   net numeric(12,2) not null check (net >= 0),
   mensilita smallint not null default 14,
-  ferie_accrued numeric(6,2) not null default 0,
-  rol_accrued numeric(6,2) not null default 0,
+  -- Saldo ASSOLUTO letto dal cedolino a questa data (es. "residui" nel
+  -- riquadro ferie/ROL del cedolino), NON un incremento da sommare ai
+  -- cedolini precedenti: e' cosi' che i cedolini italiani riportano questi
+  -- dati (Maturati/Goduti/Residui cumulativi dall'assunzione), non come
+  -- maturazione del singolo mese. Vedi vista leave_balances piu' sotto.
+  ferie_balance numeric(6,2) not null default 0,
+  rol_balance numeric(6,2) not null default 0,
   account_id uuid not null references public.accounts(id) on delete cascade,
   transaction_id uuid references public.transactions(id) on delete set null,
   raw_ocr_text text,
@@ -107,6 +112,33 @@ create table if not exists public.payslips (
   created_at timestamptz not null default now(),
   unique (user_id, period_year, period_month)
 );
+
+-- Migrazione da versioni precedenti dello schema (colonne rinominate da
+-- ferie_accrued/rol_accrued, che modellavano un incremento mensile da
+-- sommare, a ferie_balance/rol_balance, il saldo assoluto come nei cedolini
+-- reali). No-op su un'installazione nuova (le colonne vecchie non esistono).
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'payslips' and column_name = 'ferie_accrued'
+  ) and not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'payslips' and column_name = 'ferie_balance'
+  ) then
+    alter table public.payslips rename column ferie_accrued to ferie_balance;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'payslips' and column_name = 'rol_accrued'
+  ) and not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'payslips' and column_name = 'rol_balance'
+  ) then
+    alter table public.payslips rename column rol_accrued to rol_balance;
+  end if;
+end $$;
 
 create table if not exists public.subscriptions (
   id uuid primary key default gen_random_uuid(),
@@ -145,14 +177,19 @@ create unique index if not exists ux_subscriptions_user_name on public.subscript
 -- ------------------------------------------------------------------
 -- security_invoker: la vista applica l'RLS della tabella sottostante rispetto
 -- all'utente che la interroga (richiede Postgres 15+, standard su Supabase).
+--
+-- Il saldo e' quello dell'ULTIMO cedolino registrato (per periodo), non una
+-- somma: ferie_balance/rol_balance sono gia' saldi assoluti letti dal
+-- cedolino stesso (vedi commento sulla tabella payslips), quindi il cedolino
+-- piu' recente e' gia' la fonte di verita' piu' aggiornata.
 create or replace view public.leave_balances
   with (security_invoker = true) as
-select
+select distinct on (user_id)
   user_id,
-  coalesce(sum(ferie_accrued), 0)::numeric(8,2) as ferie_balance,
-  coalesce(sum(rol_accrued), 0)::numeric(8,2) as rol_balance
+  ferie_balance::numeric(8,2) as ferie_balance,
+  rol_balance::numeric(8,2) as rol_balance
 from public.payslips
-group by user_id;
+order by user_id, period_year desc, period_month desc, created_at desc;
 
 
 -- ------------------------------------------------------------------

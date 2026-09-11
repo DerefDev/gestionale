@@ -7,8 +7,10 @@
 export interface ParsedPayslipFields {
   net: number | null;
   gross: number | null;
-  ferieAccrued: number | null;
-  rolAccrued: number | null;
+  /** Saldo ASSOLUTO ferie residue letto dal cedolino (non un incremento). */
+  ferieBalance: number | null;
+  /** Saldo ASSOLUTO ROL/ex-festività residui letto dal cedolino (non un incremento). */
+  rolBalance: number | null;
   periodMonth: number | null;
   periodYear: number | null;
 }
@@ -17,6 +19,71 @@ const MONTHS_IT = [
   'gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno',
   'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre',
 ];
+
+/**
+ * pdfjs-dist restituisce gli item di testo nell'ordine del content stream del
+ * PDF, che per documenti a tabelle (tipico dei cedolini italiani) spesso NON
+ * corrisponde all'ordine di lettura visivo: etichetta e valore numerico
+ * possono finire lontani nella stringa concatenata anche se sono nella
+ * stessa riga a schermo. Raggruppando gli item per coordinata Y (con una
+ * tolleranza) e ordinandoli per X all'interno di ogni riga, il testo
+ * ricostruito segue il layout visivo riga per riga: le euristiche di
+ * parsePayslipText, che cercano un numero sulla stessa riga di un'etichetta
+ * (o al massimo su quella successiva), diventano molto piu' affidabili.
+ */
+function groupTextItemsIntoLines(items: any[]): string {
+  const points = items
+    .filter((it) => typeof it.str === 'string' && it.str.trim() && Array.isArray(it.transform))
+    .map((it) => ({ str: it.str as string, x: it.transform[4] as number, y: it.transform[5] as number }));
+
+  const Y_TOLERANCE = 2.5;
+  const rows: { y: number; items: { str: string; x: number }[] }[] = [];
+  for (const point of points) {
+    let row = rows.find((r) => Math.abs(r.y - point.y) <= Y_TOLERANCE);
+    if (!row) {
+      row = { y: point.y, items: [] };
+      rows.push(row);
+    }
+    row.items.push({ str: point.str, x: point.x });
+  }
+
+  rows.sort((a, b) => b.y - a.y); // dall'alto verso il basso (Y decrescente nelle coordinate PDF)
+  for (const row of rows) row.items.sort((a, b) => a.x - b.x);
+
+  return rows.map((row) => row.items.map((it) => it.str).join(' ')).join('\n');
+}
+
+/**
+ * Cerca un'etichetta (es. "netto", "ferie") riga per riga e restituisce
+ * l'ULTIMO numero trovato sulla stessa riga; se la riga dell'etichetta non
+ * contiene numeri (comune nei moduli a tabella, dove l'etichetta e' in fondo
+ * a una riga di intestazioni e il valore e' sulla riga successiva), controlla
+ * anche le righe immediatamente seguenti. Prendere l'ULTIMO numero invece del
+ * primo funziona bene per le tabelle "Maturati/Goduti/Residui" dei cedolini
+ * italiani, dove la colonna che interessa (il saldo residuo attuale) e'
+ * tipicamente la piu' a destra.
+ */
+function numberNearLabel(lines: string[], labelPattern: RegExp, lookaheadLines = 1): number | null {
+  // Richiede la virgola decimale con esattamente 2 cifre (formato italiano
+  // standard per importi/ore/giorni sui cedolini: "1.829,00", "48,49"...).
+  // Senza questo vincolo, un numero "di servizio" nella stessa riga
+  // dell'etichetta (es. "1/5 STIP." vicino a "NETTO", letto come "1" e "5")
+  // veniva scambiato per il valore cercato, bloccando la ricerca prima di
+  // arrivare alla riga successiva dove si trova il valore vero.
+  const NUMBER_PATTERN = /\d[\d.]*,\d{2}\b/g;
+
+  for (let i = 0; i < lines.length; i++) {
+    if (!labelPattern.test(lines[i])) continue;
+    for (let j = i; j <= Math.min(lines.length - 1, i + lookaheadLines); j++) {
+      const numbers = lines[j].match(NUMBER_PATTERN);
+      if (numbers && numbers.length > 0) {
+        const value = parseItalianNumber(numbers[numbers.length - 1]);
+        if (!Number.isNaN(value)) return value;
+      }
+    }
+  }
+  return null;
+}
 
 /** Estrae il testo grezzo da un'immagine (foto/scansione) usando tesseract.js, lingua italiana. */
 export async function extractTextFromImage(
@@ -59,7 +126,7 @@ export async function extractTextFromPdf(
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
     const content = await page.getTextContent();
-    text += content.items.map((item: any) => ('str' in item ? item.str : '')).join(' ') + '\n';
+    text += groupTextItemsIntoLines(content.items) + '\n';
     onProgress?.(pageNum / pdf.numPages);
   }
 
@@ -129,19 +196,35 @@ function parseItalianNumber(raw: string): number {
 }
 
 /**
- * Estrazione euristica dei campi principali da testo OCR di un cedolino
+ * Estrazione euristica dei campi principali da testo OCR/PDF di un cedolino
  * italiano (Terziario). Best-effort: i pattern dei cedolini variano molto
- * per software paghe (Zucchetti, TeamSystem, ADP, ecc.), percio' il risultato
- * va sempre confermato/corretto dall'utente nel form di conferma.
+ * per software paghe (Zucchetti, TeamSystem, ADP, Ranocchi Software, ecc.),
+ * percio' il risultato va sempre confermato/corretto dall'utente nel form
+ * di conferma.
+ *
+ * Due strategie, in ordine:
+ * 1. Pattern specifici su singola riga/frase (es. "NETTO A PAGARE: 1.500,00"),
+ *    per i software paghe che scrivono etichetta e valore vicini.
+ * 2. Fallback riga-per-riga (numberNearLabel): cerca l'etichetta e prende
+ *    l'ultimo numero sulla stessa riga o (se la riga dell'etichetta non ne
+ *    ha, comune nei moduli a tabella) sulla riga immediatamente successiva.
+ *    Necessario per cedolini "a modulo" dove i valori di ferie/ROL sono un
+ *    riepilogo cumulativo Maturati/Goduti/Residui in una tabella, con la
+ *    colonna Residui (quella che interessa qui) piu' a destra.
  */
 export function parsePayslipText(text: string): ParsedPayslipFields {
   const normalized = text.replace(/\s+/g, ' ');
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
 
-  const net = matchAmount(normalized, [
-    /netto\s+(?:a\s+)?pagare[:\s]*€?\s*([\d.,]+)/i,
-    /netto\s+in\s+busta[:\s]*€?\s*([\d.,]+)/i,
-    /totale\s+netto[:\s]*€?\s*([\d.,]+)/i,
-  ]);
+  const net =
+    matchAmount(normalized, [
+      /netto\s+(?:a\s+)?pagare[:\s]*€?\s*([\d.,]+)/i,
+      /netto\s+in\s+busta[:\s]*€?\s*([\d.,]+)/i,
+      /totale\s+netto[:\s]*€?\s*([\d.,]+)/i,
+    ]) ?? numberNearLabel(lines, /\bnetto\b/i, 2);
 
   const gross = matchAmount(normalized, [
     /totale\s+competenze[:\s]*€?\s*([\d.,]+)/i,
@@ -149,16 +232,22 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
     /retribuzione\s+lorda[:\s]*€?\s*([\d.,]+)/i,
   ]);
 
-  const ferieAccrued = matchAmount(normalized, [
-    /ferie\s+matura(?:te|zione)[^0-9]{0,20}([\d.,]+)/i,
-    /ferie[^0-9%]{0,10}([\d.,]+)\s*(?:gg|giorni)/i,
-  ]);
+  // Le righe "FERIE GODUTE"/"EX FESTIVITA' GODUTE" appartengono alla tabella
+  // voci/competenze del mese (un dato diverso, non il saldo residuo) e vanno
+  // escluse dal fallback riga-per-riga.
+  const ferieBalance =
+    matchAmount(normalized, [
+      /ferie\s+residu[eo][^0-9]{0,10}([\d.,]+)/i,
+      /ferie\s+matura(?:te|zione)[^0-9]{0,20}([\d.,]+)/i,
+      /ferie[^0-9%]{0,10}([\d.,]+)\s*(?:gg|giorni)/i,
+    ]) ?? numberNearLabel(lines, /\bferie\b(?!\s*godut)/i);
 
-  const rolAccrued = matchAmount(normalized, [
-    /rol\s*\/?\s*ex[\s.]*fest[^0-9]{0,20}([\d.,]+)/i,
-    /r\.?o\.?l\.?\s+matura(?:te|zione)[^0-9]{0,20}([\d.,]+)/i,
-    /permessi[^0-9]{0,20}([\d.,]+)\s*(?:h|ore)/i,
-  ]);
+  const rolBalance =
+    matchAmount(normalized, [
+      /rol\s*\/?\s*ex[\s.]*fest[^0-9]{0,20}([\d.,]+)/i,
+      /rol\s+residu[oi][^0-9]{0,10}([\d.,]+)/i,
+      /permessi[^0-9]{0,20}([\d.,]+)\s*(?:h|ore)/i,
+    ]) ?? numberNearLabel(lines, /\brol\b(?!\s*godut)/i);
 
   let periodMonth: number | null = null;
   let periodYear: number | null = null;
@@ -176,7 +265,7 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
     }
   }
 
-  return { net, gross, ferieAccrued, rolAccrued, periodMonth, periodYear };
+  return { net, gross, ferieBalance, rolBalance, periodMonth, periodYear };
 }
 
 function matchAmount(text: string, patterns: RegExp[]): number | null {
