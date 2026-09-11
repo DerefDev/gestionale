@@ -24,6 +24,7 @@ export default function DashboardPage() {
   const activeSubs = subscriptions.filter((s) => s.is_active);
   const monthlySubsCost = activeSubs.reduce((sum, s) => sum + Number(s.amount), 0);
   const recentTransactions = transactions.slice(0, 6);
+  const accountName = new Map(accounts.map((a) => [a.id, a.name]));
 
   return (
     <AppShell>
@@ -85,7 +86,9 @@ export default function DashboardPage() {
             <li key={t.id} className="flex items-center justify-between py-2 text-sm">
               <div>
                 <p className="capitalize">{t.category}</p>
-                <p className="text-xs opacity-50">{formatDate(t.occurred_on)}</p>
+                <p className="text-xs opacity-50">
+                  {formatDate(t.occurred_on)} · {accountName.get(t.account_id) ?? 'Conto sconosciuto'}
+                </p>
               </div>
               <span className={t.type === 'income' ? 'text-positive' : 'text-negative'}>
                 {t.type === 'income' ? '+' : '-'}
