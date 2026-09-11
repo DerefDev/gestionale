@@ -13,6 +13,19 @@ export interface ParsedPayslipFields {
   rolBalance: number | null;
   periodMonth: number | null;
   periodYear: number | null;
+  /**
+   * Data di assunzione ("DATA ASS." sul cedolino), formato ISO YYYY-MM-DD.
+   * Insieme a ferieMaturatiCumulative/rolMaturatiCumulative permette di
+   * derivare il ritmo di maturazione mensile REALE del contratto
+   * dell'utente (maturato cumulativo / mesi di anzianità), senza dover
+   * chiedere nulla all'utente - vedi computeMonthlyRateFromCumulative in
+   * ccnlTerziario.ts.
+   */
+  hireDate: string | null;
+  /** Ferie MATURATE cumulativamente dall'assunzione (non il residuo). */
+  ferieMaturatiCumulative: number | null;
+  /** ROL/ex-festività MATURATI cumulativamente dall'assunzione (non il residuo). */
+  rolMaturatiCumulative: number | null;
 }
 
 const MONTHS_IT = [
@@ -54,16 +67,26 @@ function groupTextItemsIntoLines(items: any[]): string {
 }
 
 /**
- * Cerca un'etichetta (es. "netto", "ferie") riga per riga e restituisce
- * l'ULTIMO numero trovato sulla stessa riga; se la riga dell'etichetta non
- * contiene numeri (comune nei moduli a tabella, dove l'etichetta e' in fondo
- * a una riga di intestazioni e il valore e' sulla riga successiva), controlla
- * anche le righe immediatamente seguenti. Prendere l'ULTIMO numero invece del
- * primo funziona bene per le tabelle "Maturati/Goduti/Residui" dei cedolini
- * italiani, dove la colonna che interessa (il saldo residuo attuale) e'
- * tipicamente la piu' a destra.
+ * Cerca un'etichetta (es. "netto", "ferie") riga per riga e restituisce un
+ * numero trovato sulla stessa riga; se la riga dell'etichetta non contiene
+ * numeri (comune nei moduli a tabella, dove l'etichetta e' in fondo a una
+ * riga di intestazioni e il valore e' sulla riga successiva), controlla
+ * anche le righe immediatamente seguenti.
+ *
+ * `pick`: nelle tabelle "Maturati/Goduti/Residui" dei cedolini italiani i tre
+ * numeri compaiono in quest'ordine sulla stessa riga - 'last' (default) da'
+ * il Residuo (colonna piu' a destra, il saldo attuale), 'first' da' il
+ * Maturato cumulativo dall'assunzione (usato per derivare il ritmo di
+ * maturazione reale, vedi ccnlTerziario.ts).
  */
-function numberNearLabel(lines: string[], labelPattern: RegExp, lookaheadLines = 1): number | null {
+function numberNearLabel(
+  lines: string[],
+  labelPattern: RegExp,
+  opts?: { lookaheadLines?: number; pick?: 'first' | 'last' }
+): number | null {
+  const lookaheadLines = opts?.lookaheadLines ?? 1;
+  const pick = opts?.pick ?? 'last';
+
   // Richiede la virgola decimale con esattamente 2 cifre (formato italiano
   // standard per importi/ore/giorni sui cedolini: "1.829,00", "48,49"...).
   // Senza questo vincolo, un numero "di servizio" nella stessa riga
@@ -77,7 +100,8 @@ function numberNearLabel(lines: string[], labelPattern: RegExp, lookaheadLines =
     for (let j = i; j <= Math.min(lines.length - 1, i + lookaheadLines); j++) {
       const numbers = lines[j].match(NUMBER_PATTERN);
       if (numbers && numbers.length > 0) {
-        const value = parseItalianNumber(numbers[numbers.length - 1]);
+        const raw = pick === 'first' ? numbers[0] : numbers[numbers.length - 1];
+        const value = parseItalianNumber(raw);
         if (!Number.isNaN(value)) return value;
       }
     }
@@ -224,7 +248,7 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
       /netto\s+(?:a\s+)?pagare[:\s]*€?\s*([\d.,]+)/i,
       /netto\s+in\s+busta[:\s]*€?\s*([\d.,]+)/i,
       /totale\s+netto[:\s]*€?\s*([\d.,]+)/i,
-    ]) ?? numberNearLabel(lines, /\bnetto\b/i, 2);
+    ]) ?? numberNearLabel(lines, /\bnetto\b/i, { lookaheadLines: 2 });
 
   const gross = matchAmount(normalized, [
     /totale\s+competenze[:\s]*€?\s*([\d.,]+)/i,
@@ -235,19 +259,39 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
   // Le righe "FERIE GODUTE"/"EX FESTIVITA' GODUTE" appartengono alla tabella
   // voci/competenze del mese (un dato diverso, non il saldo residuo) e vanno
   // escluse dal fallback riga-per-riga.
+  const FERIE_ROW = /\bferie\b(?!\s*godut)/i;
+  const ROL_ROW = /\brol\b(?!\s*godut)/i;
+
   const ferieBalance =
     matchAmount(normalized, [
       /ferie\s+residu[eo][^0-9]{0,10}([\d.,]+)/i,
       /ferie\s+matura(?:te|zione)[^0-9]{0,20}([\d.,]+)/i,
       /ferie[^0-9%]{0,10}([\d.,]+)\s*(?:gg|giorni)/i,
-    ]) ?? numberNearLabel(lines, /\bferie\b(?!\s*godut)/i);
+    ]) ?? numberNearLabel(lines, FERIE_ROW);
 
   const rolBalance =
     matchAmount(normalized, [
       /rol\s*\/?\s*ex[\s.]*fest[^0-9]{0,20}([\d.,]+)/i,
       /rol\s+residu[oi][^0-9]{0,10}([\d.,]+)/i,
       /permessi[^0-9]{0,20}([\d.,]+)\s*(?:h|ore)/i,
-    ]) ?? numberNearLabel(lines, /\brol\b(?!\s*godut)/i);
+    ]) ?? numberNearLabel(lines, ROL_ROW);
+
+  // Colonna "Maturati" (la prima nella riga, cumulativa dall'assunzione):
+  // serve solo per derivare il ritmo di maturazione mensile reale insieme
+  // alla data di assunzione, non e' un campo che l'utente vede/modifica.
+  const ferieMaturatiCumulative = numberNearLabel(lines, FERIE_ROW, { pick: 'first' });
+  const rolMaturatiCumulative = numberNearLabel(lines, ROL_ROW, { pick: 'first' });
+
+  // Data di assunzione ("DATA ASS. 20/03/2023"): richiede esplicitamente
+  // "ass" per non confondersi con "DATA CONV." (conversione contratto) o
+  // "DATA CESS." (cessazione), che possono comparire nella stessa zona del
+  // cedolino.
+  let hireDate: string | null = null;
+  const hireDateMatch = normalized.match(/data\s+ass\.?[:\s]*([0-3]?\d)\/([01]?\d)\/(\d{4})/i);
+  if (hireDateMatch) {
+    const [, dd, mm, yyyy] = hireDateMatch;
+    hireDate = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  }
 
   let periodMonth: number | null = null;
   let periodYear: number | null = null;
@@ -265,7 +309,17 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
     }
   }
 
-  return { net, gross, ferieBalance, rolBalance, periodMonth, periodYear };
+  return {
+    net,
+    gross,
+    ferieBalance,
+    rolBalance,
+    periodMonth,
+    periodYear,
+    hireDate,
+    ferieMaturatiCumulative,
+    rolMaturatiCumulative,
+  };
 }
 
 function matchAmount(text: string, patterns: RegExp[]): number | null {

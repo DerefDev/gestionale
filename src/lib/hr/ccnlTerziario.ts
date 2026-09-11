@@ -39,10 +39,21 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** Mesi interi tra due date (puo' essere negativo se `to` precede `from`). */
+export function monthsBetween(from: Date, to: Date): number {
+  return (to.getFullYear() - from.getFullYear()) * 12 + (to.getMonth() - from.getMonth());
+}
+
 /**
  * Proietta il saldo ferie/ROL futuro assumendo una maturazione costante
  * mensile a partire dall'ultimo cedolino registrato fino a una data target
- * (usata dalla Dev Toolbar per il time-travel).
+ * (usata dalla Dev Toolbar per il time-travel e dalla proiezione ferie).
+ *
+ * `monthlyFerieRate`/`monthlyRolRate`: se noti (rilevati dal cedolino
+ * dell'utente, vedi computeMonthlyRateFromCumulative), sostituiscono la
+ * stima CCNL di default - riflettono il contratto REALE dell'utente
+ * (livello, part-time, eventuali accordi aziendali) invece di un valore
+ * teorico standard.
  */
 export function projectLeaveBalance(params: {
   currentFerie: number;
@@ -50,19 +61,49 @@ export function projectLeaveBalance(params: {
   fromDate: Date;
   toDate: Date;
   partTimePercent?: number;
+  monthlyFerieRate?: number | null;
+  monthlyRolRate?: number | null;
 }): { projectedFerie: number; projectedRol: number; monthsElapsed: number } {
   const { currentFerie, currentRol, fromDate, toDate, partTimePercent = 100 } = params;
 
-  const months =
-    (toDate.getFullYear() - fromDate.getFullYear()) * 12 +
-    (toDate.getMonth() - fromDate.getMonth());
-  const monthsElapsed = Math.max(0, months);
+  const monthsElapsed = Math.max(0, monthsBetween(fromDate, toDate));
+  const ferieRate = params.monthlyFerieRate ?? monthlyFerieAccrual(partTimePercent);
+  const rolRate = params.monthlyRolRate ?? monthlyRolAccrual(partTimePercent);
 
   return {
-    projectedFerie: round2(currentFerie + monthsElapsed * monthlyFerieAccrual(partTimePercent)),
-    projectedRol: round2(currentRol + monthsElapsed * monthlyRolAccrual(partTimePercent)),
+    projectedFerie: round2(currentFerie + monthsElapsed * ferieRate),
+    projectedRol: round2(currentRol + monthsElapsed * rolRate),
     monthsElapsed,
   };
+}
+
+/**
+ * Deriva il ritmo di maturazione mensile REALE dal cedolino dell'utente:
+ * maturato cumulativo (dall'assunzione) diviso i mesi di anzianita' a quella
+ * data. Piu' accurato di una costante CCNL teorica perche' riflette
+ * automaticamente livello, part-time ed eventuali accordi aziendali - non
+ * richiede che l'utente inserisca o scelga nulla, tutto arriva dall'OCR del
+ * suo stesso cedolino (vedi parsePayslip.ts). Restituisce null se i dati non
+ * sono sufficienti (data assunzione mancante/non valida, o anzianita' non
+ * ancora di un mese pieno).
+ */
+export function computeMonthlyRateFromCumulative(params: {
+  cumulative: number | null;
+  hireDateISO: string | null;
+  periodYear: number | null;
+  periodMonth: number | null;
+}): number | null {
+  const { cumulative, hireDateISO, periodYear, periodMonth } = params;
+  if (cumulative == null || !hireDateISO || !periodYear || !periodMonth) return null;
+
+  const hireDate = new Date(hireDateISO);
+  if (Number.isNaN(hireDate.getTime())) return null;
+
+  const periodDate = new Date(periodYear, periodMonth - 1, 1);
+  const months = monthsBetween(hireDate, periodDate);
+  if (months <= 0) return null;
+
+  return round2(cumulative / months);
 }
 
 /**

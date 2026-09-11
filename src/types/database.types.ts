@@ -52,6 +52,10 @@ export type Payslip = {
   // incremento da sommare - vedi commento su leave_balances in schema.sql.
   ferie_balance: number;
   rol_balance: number;
+  // Ritmo di maturazione (gg/mese, h/mese) rilevato dal cedolino (data
+  // assunzione + maturato cumulativo via OCR); null se non rilevabile.
+  ferie_monthly_rate: number | null;
+  rol_monthly_rate: number | null;
   transaction_id: string | null;
   account_id: string;
   raw_ocr_text: string | null;
@@ -77,6 +81,8 @@ export type LeaveBalance = {
   user_id: string;
   ferie_balance: number;
   rol_balance: number;
+  ferie_monthly_rate: number | null;
+  rol_monthly_rate: number | null;
 };
 
 export type AppSettings = {

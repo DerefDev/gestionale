@@ -6,13 +6,17 @@ import { PayslipUploader } from '@/components/payslip/PayslipUploader';
 import { PayslipConfirmForm } from '@/components/payslip/PayslipConfirmForm';
 import { PayslipList } from '@/components/payslip/PayslipList';
 import { LeaveBalanceCard } from '@/components/payslip/LeaveBalanceCard';
+import { LeaveProjectionCard } from '@/components/payslip/LeaveProjectionCard';
+import { BridgeDaysCard } from '@/components/payslip/BridgeDaysCard';
 import { useAccounts } from '@/lib/hooks/useAccounts';
 import { usePayslips } from '@/lib/hooks/usePayslips';
+import { useSimulatedDate } from '@/context/SimulatedDateProvider';
 import type { ParsedPayslipFields } from '@/lib/ocr/parsePayslip';
 
 export default function PayslipsPage() {
   const { accounts } = useAccounts();
   const { payslips, leaveBalance, refresh } = usePayslips();
+  const { now } = useSimulatedDate();
   const [extracted, setExtracted] = useState<{ fields: ParsedPayslipFields; rawText: string } | null>(null);
 
   return (
@@ -39,6 +43,11 @@ export default function PayslipsPage() {
             refresh();
           }}
         />
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-4">
+        <LeaveProjectionCard leaveBalance={leaveBalance} now={now} />
+        <BridgeDaysCard leaveBalance={leaveBalance} now={now} />
       </div>
 
       <PayslipList payslips={payslips} onChanged={refresh} />

@@ -3,7 +3,12 @@
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toISODate } from '@/lib/format';
-import { DEMO_PAYSLIP, monthlyFerieAccrual, monthlyRolAccrual } from '@/lib/hr/ccnlTerziario';
+import {
+  DEMO_PAYSLIP,
+  computeMonthlyRateFromCumulative,
+  monthlyFerieAccrual,
+  monthlyRolAccrual,
+} from '@/lib/hr/ccnlTerziario';
 import { INJECT_DEMO_PAYSLIP_FLAG } from '@/components/DevToolbar';
 import type { Account, LeaveBalance } from '@/types/database.types';
 import type { ParsedPayslipFields } from '@/lib/ocr/parsePayslip';
@@ -29,8 +34,10 @@ interface FormState {
  */
 function emptyState(accounts: Account[], leaveBalance: LeaveBalance | null): FormState {
   const now = new Date();
-  const estimatedFerie = Number(leaveBalance?.ferie_balance ?? 0) + monthlyFerieAccrual();
-  const estimatedRol = Number(leaveBalance?.rol_balance ?? 0) + monthlyRolAccrual();
+  const ferieRate = leaveBalance?.ferie_monthly_rate ?? monthlyFerieAccrual();
+  const rolRate = leaveBalance?.rol_monthly_rate ?? monthlyRolAccrual();
+  const estimatedFerie = Number(leaveBalance?.ferie_balance ?? 0) + ferieRate;
+  const estimatedRol = Number(leaveBalance?.rol_balance ?? 0) + rolRate;
   return {
     net: '',
     gross: '',
@@ -59,6 +66,12 @@ export function PayslipConfirmForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // Ritmo di maturazione mensile rilevato dal cedolino corrente (data
+  // assunzione + maturato cumulativo via OCR), se disponibile. null finche'
+  // non si carica un documento da cui l'app riesce a derivarlo - in quel
+  // caso il resto dell'app usa la stima CCNL di default.
+  const [detectedFerieRate, setDetectedFerieRate] = useState<number | null>(null);
+  const [detectedRolRate, setDetectedRolRate] = useState<number | null>(null);
 
   // Consuma il flag "Inietta Cedolino Demo" della Dev Toolbar al mount.
   useEffect(() => {
@@ -92,6 +105,28 @@ export function PayslipConfirmForm({
       periodMonth: fields.periodMonth != null ? String(fields.periodMonth) : f.periodMonth,
       periodYear: fields.periodYear != null ? String(fields.periodYear) : f.periodYear,
     }));
+
+    // Deriva il ritmo di maturazione reale (niente da inserire per l'utente:
+    // arriva tutto dall'OCR dello stesso cedolino). Usa il periodo appena
+    // estratto se presente, altrimenti quello gia' nel form.
+    const periodMonth = fields.periodMonth ?? parseInt(form.periodMonth, 10) ?? null;
+    const periodYear = fields.periodYear ?? parseInt(form.periodYear, 10) ?? null;
+    setDetectedFerieRate(
+      computeMonthlyRateFromCumulative({
+        cumulative: fields.ferieMaturatiCumulative,
+        hireDateISO: fields.hireDate,
+        periodMonth,
+        periodYear,
+      })
+    );
+    setDetectedRolRate(
+      computeMonthlyRateFromCumulative({
+        cumulative: fields.rolMaturatiCumulative,
+        hireDateISO: fields.hireDate,
+        periodMonth,
+        periodYear,
+      })
+    );
   }
 
   function applyDemo() {
@@ -172,6 +207,8 @@ export function PayslipConfirmForm({
       mensilita: parseInt(form.mensilita, 10),
       ferie_balance: parseFloat(form.ferieBalance) || 0,
       rol_balance: parseFloat(form.rolBalance) || 0,
+      ferie_monthly_rate: detectedFerieRate,
+      rol_monthly_rate: detectedRolRate,
       account_id: form.accountId,
       transaction_id: transaction.id,
       raw_ocr_text: rawOcrText,
@@ -190,6 +227,8 @@ export function PayslipConfirmForm({
     setSuccess(true);
     setForm(emptyState(accounts, leaveBalance));
     setRawOcrText(null);
+    setDetectedFerieRate(null);
+    setDetectedRolRate(null);
     onSaved();
   };
 
@@ -284,6 +323,16 @@ export function PayslipConfirmForm({
             </p>
           </div>
         </div>
+
+        {(detectedFerieRate != null || detectedRolRate != null) && (
+          <p className="text-xs rounded-lg bg-positive/10 text-positive px-3 py-2">
+            Ritmo di maturazione rilevato dal cedolino:{' '}
+            {detectedFerieRate != null && <>{detectedFerieRate.toFixed(2)} gg/mese ferie</>}
+            {detectedFerieRate != null && detectedRolRate != null && ', '}
+            {detectedRolRate != null && <>{detectedRolRate.toFixed(2)} h/mese ROL</>}. Verrà usato al posto
+            della stima CCNL generica per le proiezioni future.
+          </p>
+        )}
 
         <div>
           <label className="label">Conto di accredito</label>

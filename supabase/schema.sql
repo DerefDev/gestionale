@@ -122,6 +122,14 @@ create table if not exists public.payslips (
   -- maturazione del singolo mese. Vedi vista leave_balances piu' sotto.
   ferie_balance numeric(6,2) not null default 0,
   rol_balance numeric(6,2) not null default 0,
+  -- Ritmo di maturazione mensile (gg/mese, h/mese) rilevato automaticamente
+  -- dal cedolino: data assunzione + maturato cumulativo indicati sul
+  -- documento stesso, letti via OCR (vedi parsePayslip.ts), da cui si
+  -- ricava "maturato cumulativo / mesi di anzianita'". NULL se l'OCR non e'
+  -- riuscito a rilevarli (es. dati inseriti a mano): l'app in quel caso usa
+  -- come stima di default le costanti CCNL_TERZIARIO.
+  ferie_monthly_rate numeric(6,3),
+  rol_monthly_rate numeric(6,3),
   account_id uuid not null references public.accounts(id) on delete cascade,
   transaction_id uuid references public.transactions(id) on delete set null,
   raw_ocr_text text,
@@ -129,6 +137,9 @@ create table if not exists public.payslips (
   created_at timestamptz not null default now(),
   unique (user_id, period_year, period_month)
 );
+
+alter table public.payslips add column if not exists ferie_monthly_rate numeric(6,3);
+alter table public.payslips add column if not exists rol_monthly_rate numeric(6,3);
 
 -- Migrazione da versioni precedenti dello schema (colonne rinominate da
 -- ferie_accrued/rol_accrued, che modellavano un incremento mensile da
@@ -232,7 +243,9 @@ create or replace view public.leave_balances
 select distinct on (user_id)
   user_id,
   ferie_balance::numeric(8,2) as ferie_balance,
-  rol_balance::numeric(8,2) as rol_balance
+  rol_balance::numeric(8,2) as rol_balance,
+  ferie_monthly_rate,
+  rol_monthly_rate
 from public.payslips
 order by user_id, period_year desc, period_month desc, created_at desc;
 

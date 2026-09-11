@@ -391,6 +391,26 @@ più larga che alta (desktop, tablet in orizzontale); quando è più alta che la
 hamburger. La decisione si basa sulle dimensioni reali della finestra (non un
 breakpoint fisso), quindi si adatta anche ridimensionando una finestra desktop.
 
+### 4.12 Gestione smart delle ferie
+
+Nella pagina Cedolini, oltre al saldo attuale:
+
+- **Ritmo di maturazione rilevato automaticamente**: quando carichi un cedolino, l'app
+  cerca anche la data di assunzione ("DATA ASS.") e il maturato cumulativo ferie/ROL
+  dall'assunzione (colonna "Maturati" delle tabelle riepilogo). Da questi due dati
+  calcola il ritmo mensile REALE del tuo contratto (maturato ÷ mesi di anzianità) e lo
+  usa al posto della stima CCNL generica per tutte le proiezioni — non devi inserire
+  né scegliere nulla, arriva tutto dall'OCR dello stesso cedolino che carichi
+  normalmente. Se questi due dati non vengono trovati (es. cedolino con layout
+  diverso), l'app usa semplicemente la stima CCNL di default.
+- **Previsione a data scelta**: quante ferie/ore ROL avrai a una data futura (preset
+  rapidi: Natale, Capodanno, +3/+6/12 mesi, o una data qualsiasi) assumendo di non
+  consumarne nel frattempo.
+- **Ponti consigliati**: nei prossimi 15 mesi, quali brevi periodi di ferie a ridosso
+  di weekend/festività nazionali massimizzano i giorni liberi consecutivi (es. "1
+  giorno di ferie il 7 dicembre → 4 giorni liberi consecutivi"), con indicazione se il
+  saldo ferie proiettato a quella data sarà sufficiente a coprirli.
+
 ---
 
 ## 5. Struttura del codice
