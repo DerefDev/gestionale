@@ -198,13 +198,23 @@ export function TransactionsPanel({
 
       <div className="max-h-96 overflow-y-auto overflow-x-auto border border-black/10 dark:border-white/10 rounded-lg">
         <table className="w-full text-sm">
-          <thead className="sticky top-0 bg-card-light dark:bg-card-dark">
-            <tr className="text-left opacity-60 text-xs">
-              <th className="py-1.5 pr-2">Data</th>
-              <th className="py-1.5 pr-2">Categoria</th>
-              <th className="py-1.5 pr-2">Descrizione</th>
-              <th className="py-1.5 pr-2 text-right">Importo</th>
-              <th className="py-1.5"></th>
+          <thead>
+            {/*
+              Il testo dell'intestazione e' attenuato con un colore (text-black/60),
+              non con "opacity-60" sulla <tr>: opacity crea un gruppo di compositing
+              che si applica anche ai discendenti, quindi renderebbe semi-trasparente
+              anche lo sfondo solido delle <th> qui sotto, lasciando intravedere le
+              righe che scorrono dietro durante lo scroll. Lo sfondo sticky va sulle
+              singole <th> (non su <thead>/<tr>): con border-collapse: collapse
+              (preflight di Tailwind) un background sull'elemento <thead>/<tr> non si
+              dipinge in modo affidabile sopra le celle in tutti i browser.
+            */}
+            <tr className="text-left text-black/60 dark:text-white/60 text-xs">
+              <th className="sticky top-0 bg-card-light dark:bg-card-dark py-1.5 pr-2">Data</th>
+              <th className="sticky top-0 bg-card-light dark:bg-card-dark py-1.5 pr-2">Categoria</th>
+              <th className="sticky top-0 bg-card-light dark:bg-card-dark py-1.5 pr-2">Descrizione</th>
+              <th className="sticky top-0 bg-card-light dark:bg-card-dark py-1.5 pr-2 text-right">Importo</th>
+              <th className="sticky top-0 bg-card-light dark:bg-card-dark py-1.5"></th>
             </tr>
           </thead>
           <tbody>
