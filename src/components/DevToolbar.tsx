@@ -43,7 +43,7 @@ export function DevToolbar() {
         as_of: toISODate(now),
       });
       if (error) throw error;
-      setStatus(`Addebiti simulati: ${data} abbonamento/i processato/i al ${toISODate(now)}.`);
+      setStatus(`Addebiti simulati: ${data} addebito/i registrato/i (conta anche più cicli arretrati per lo stesso abbonamento) al ${toISODate(now)}.`);
     } catch (err: any) {
       setStatus(`Errore: ${err.message}`);
     } finally {

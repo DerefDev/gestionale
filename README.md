@@ -345,9 +345,13 @@ Il job `pg_cron` `nightly-subscription-charge` esegue ogni notte alle **00:05**
 `charge_all_due_subscriptions(current_date)`, che per **ogni utente** e per ogni
 abbonamento attivo con `next_charge_date <= oggi`:
 
-1. Crea una transazione di spesa (`type = 'expense'`, `source = 'subscription'`).
-2. Avanza `next_charge_date` di un mese (mantenendo il giorno di fatturazione
-   originale), gestendo correttamente eventuali periodi di inattività del cron.
+1. Crea una transazione di spesa (`type = 'expense'`, `source = 'subscription'`) per
+   **ogni** ciclo di fatturazione scaduto, non solo il primo: se sono passati più mesi
+   da `next_charge_date` (es. un salto della Dev Toolbar di più mesi in un colpo solo,
+   o un periodo di inattività del cron), vengono registrati un addebito per novembre,
+   uno per dicembre, ecc. — esattamente come se li avessi simulati un mese alla volta.
+2. Avanza `next_charge_date` di un mese per ogni ciclo addebitato (mantenendo il
+   giorno di fatturazione originale), fino a superare la data corrente.
 
 Puoi verificare lo storico di esecuzione con:
 

@@ -591,9 +591,14 @@ grant execute on function public.delete_own_account() to authenticated;
 -- 10. ADDEBITO ABBONAMENTI (automazione notturna + simulazione da Dev Toolbar)
 -- ------------------------------------------------------------------
 -- Funzione interna condivisa: addebita gli abbonamenti attivi e scaduti di
--- UN utente specifico, alla data "as_of". Avanza next_charge_date di 1 mese
--- (mantenendo il giorno di fatturazione originale) fino a quando non supera
--- as_of, per gestire correttamente eventuali periodi di inattivita' del cron.
+-- UN utente specifico, alla data "as_of". Se sono passati piu' cicli di
+-- fatturazione da next_charge_date (es. un salto temporale di piu' mesi
+-- dalla Dev Toolbar, o un cron rimasto fermo per settimane), registra UNA
+-- transazione per CIASCUN ciclo scaduto, non solo la prima: la versione
+-- precedente avanzava next_charge_date fino a superare as_of ma inseriva
+-- una sola transazione, "saltando" silenziosamente gli addebiti intermedi
+-- (es. da next_charge_date = 7 novembre, un salto diretto al 10 dicembre
+-- addebitava solo novembre invece di novembre E dicembre).
 create or replace function public._charge_subscriptions_for_user(p_user_id uuid, p_as_of date)
 returns int
 language plpgsql
@@ -602,29 +607,27 @@ set search_path = public
 as $$
 declare
   v_sub record;
-  v_new_account_id uuid;
+  v_charge_date date;
   v_charged_count int := 0;
-  v_next date;
 begin
   for v_sub in
     select * from public.subscriptions
     where user_id = p_user_id and is_active = true and next_charge_date <= p_as_of
     for update
   loop
-    insert into public.transactions (user_id, account_id, type, amount, category, description, occurred_on, source)
-    values (v_sub.user_id, v_sub.account_id, 'expense', v_sub.amount, v_sub.category,
-            'Addebito automatico abbonamento: ' || v_sub.name, v_sub.next_charge_date, 'subscription');
+    v_charge_date := v_sub.next_charge_date;
+    while v_charge_date <= p_as_of loop
+      insert into public.transactions (user_id, account_id, type, amount, category, description, occurred_on, source)
+      values (v_sub.user_id, v_sub.account_id, 'expense', v_sub.amount, v_sub.category,
+              'Addebito automatico abbonamento: ' || v_sub.name, v_charge_date, 'subscription');
 
-    v_next := v_sub.next_charge_date;
-    while v_next <= p_as_of loop
-      v_next := (v_next + interval '1 month')::date;
+      v_charged_count := v_charged_count + 1;
+      v_charge_date := (v_charge_date + interval '1 month')::date;
     end loop;
 
     update public.subscriptions
-    set next_charge_date = v_next, last_charged_at = p_as_of
+    set next_charge_date = v_charge_date, last_charged_at = p_as_of
     where id = v_sub.id;
-
-    v_charged_count := v_charged_count + 1;
   end loop;
 
   return v_charged_count;
