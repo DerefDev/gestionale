@@ -1,8 +1,15 @@
 'use client';
 
 import { CategoryDonut } from './CategoryDonut';
-import type { Transaction } from '@/types/database.types';
+import type { Account, Transaction } from '@/types/database.types';
 
-export function IncomeDonut({ transactions }: { transactions: Transaction[] }) {
-  return <CategoryDonut transactions={transactions} type="income" emptyText="Nessuna entrata registrata" />;
+export function IncomeDonut({ transactions, accounts }: { transactions: Transaction[]; accounts: Account[] }) {
+  return (
+    <CategoryDonut
+      transactions={transactions}
+      accounts={accounts}
+      type="income"
+      emptyText="Nessuna entrata registrata"
+    />
+  );
 }

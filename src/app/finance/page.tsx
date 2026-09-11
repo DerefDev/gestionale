@@ -60,15 +60,15 @@ export default function FinancePage() {
       <div className="grid md:grid-cols-3 gap-4">
         <div className="card">
           <h2 className="font-semibold text-sm mb-2">Entrate per categoria</h2>
-          <IncomeDonut transactions={scopedTransactions} />
+          <IncomeDonut transactions={scopedTransactions} accounts={scopedAccounts} />
         </div>
         <div className="card">
           <h2 className="font-semibold text-sm mb-2">Uscite per categoria</h2>
-          <ExpensesDonut transactions={scopedTransactions} />
+          <ExpensesDonut transactions={scopedTransactions} accounts={scopedAccounts} />
         </div>
         <div className="card">
           <h2 className="font-semibold text-sm mb-2">Entrate vs Uscite</h2>
-          <IncomeExpenseBalanceDonut transactions={scopedTransactions} />
+          <IncomeExpenseBalanceDonut transactions={scopedTransactions} accounts={scopedAccounts} />
         </div>
       </div>
 

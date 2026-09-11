@@ -51,15 +51,15 @@ export default function DashboardPage() {
       <div className="grid md:grid-cols-3 gap-4">
         <div className="card">
           <h2 className="font-semibold text-sm mb-2">Entrate per categoria</h2>
-          <IncomeDonut transactions={transactions} />
+          <IncomeDonut transactions={transactions} accounts={accounts} />
         </div>
         <div className="card">
           <h2 className="font-semibold text-sm mb-2">Uscite per categoria</h2>
-          <ExpensesDonut transactions={transactions} />
+          <ExpensesDonut transactions={transactions} accounts={accounts} />
         </div>
         <div className="card">
           <h2 className="font-semibold text-sm mb-2">Entrate vs Uscite</h2>
-          <IncomeExpenseBalanceDonut transactions={transactions} />
+          <IncomeExpenseBalanceDonut transactions={transactions} accounts={accounts} />
         </div>
       </div>
 
