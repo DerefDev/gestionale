@@ -32,24 +32,24 @@ Excel/CSV client-side) · date-holidays · PWA**.
 ### 1.1 Panoramica Serverless
 
 ```
-┌──────────────────────────────┐        ┌──────────────────────────────────┐
-│   Browser (client)           │        │   Supabase (progetto PROD)        │
-│                               │  HTTPS │                                    │
-│  Next.js (React, App Router) │◄──────►│  • Postgres (accounts, transactions,│
-│  - UI (Tailwind, Chart.js)   │  REST/ │    payslips, subscriptions)         │
-│  - Auth client (@supabase/ssr)│ RPC   │  • Row Level Security (RLS)         │
-│  - OCR client-side            │        │  • Stored Procedures PL/pgSQL       │
+┌───────────────────────────────┐        ┌──────────────────────────────────────┐
+│   Browser (client)            │        │   Supabase (progetto PROD)           │
+│                               │  HTTPS │                                      │
+│  Next.js (React, App Router)  │◄──────►│  • Postgres (accounts, transactions, │
+│  - UI (Tailwind, Chart.js)    │  REST/ │    payslips, subscriptions)          │
+│  - Auth client (@supabase/ssr)│   RPC  │  • Row Level Security (RLS)          │
+│  - OCR client-side            │        │  • Stored Procedures PL/pgSQL        │
 │    (tesseract.js, pdfjs-dist) │        │  • pg_cron (job notturno abbonamenti)│
-│  - Service Worker (PWA)       │        │  • Supabase Auth (email+password)   │
-└──────────────────────────────┘        └──────────────────────────────────┘
+│  - Service Worker (PWA)       │        │  • Supabase Auth (email+password)    │
+└───────────────────────────────┘        └──────────────────────────────────────┘
         ▲
         │ deploy statico + funzioni edge (middleware sessione)
         │
-┌──────────────────────────────┐        ┌──────────────────────────────────┐
-│   Vercel (hosting gratuito)   │        │   Supabase (progetto TEST/staging)│
-│  - ramo `main`  → Production  │        │   (istanza fisicamente separata,  │
-│  - ramo `staging` → Preview   │        │    proprie chiavi API)            │
-└──────────────────────────────┘        └──────────────────────────────────┘
+┌──────────────────────────────┐        ┌───────────────────────────────────┐
+│   Vercel (hosting gratuito)  │        │   Supabase (progetto TEST/staging)│
+│  - ramo `main`  → Production │        │   (istanza fisicamente separata,  │
+│  - ramo `staging` → Preview  │        │    proprie chiavi API)            │
+└──────────────────────────────┘        └───────────────────────────────────┘
 ```
 
 Non esiste alcun server applicativo proprietario: Next.js viene compilato ed eseguito
