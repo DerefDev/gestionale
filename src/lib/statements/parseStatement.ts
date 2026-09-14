@@ -186,18 +186,59 @@ const LINE_DATE = /^(\d{2})\/(\d{2})\/(\d{4})/;
 const TRAILING_AMOUNT = /([+-]?\s?\d[\d.]*,\d{2})\s*€?\s*$/;
 
 /**
- * Estrae le transazioni dal testo OCR/PDF di un estratto conto: ogni riga
- * che inizia con una data (dd/mm/yyyy, eventualmente seguita da una seconda
- * data valuta) e termina con un importo in formato italiano viene
- * interpretata come una transazione. Il segno (+/-) davanti all'importo,
- * se presente, determina entrata/uscita; altrimenti si usa un'euristica
- * sulla descrizione, sempre correggibile dall'utente prima di importare.
+ * Formato "DATA SEGNO(D/A) IMPORTO VALUTA DESCRIZIONE", usato da diverse
+ * banche italiane (es. BPER) nei riepiloghi mensili PDF: data contabile
+ * (1-2 cifre giorno, 2 cifre anno - es. "3/08/26"), una lettera D (Dare,
+ * uscita) o A (Avere, entrata), l'importo, la data valuta (ignorata) e la
+ * descrizione/causale, che continua sulla riga e puo' proseguire su righe
+ * successive (righe di continuazione: non iniziano con questo pattern e
+ * vengono semplicemente ignorate, la prima riga contiene gia' il
+ * beneficiario/causale principale utile per la categorizzazione).
+ */
+const BANK_LINE_DARE_AVERE = /^(\d{1,2})\/(\d{2})\/(\d{2})\s+([DA])\s+(\d[\d.]*,\d{2})\s+\d{1,2}\/\d{2}\/\d{2}\s+(.*)$/;
+
+function parseBankStatementDareAvere(lines: string[]): ParsedStatementRow[] {
+  const rows: ParsedStatementRow[] = [];
+
+  for (const line of lines) {
+    const m = line.match(BANK_LINE_DARE_AVERE);
+    if (!m) continue;
+
+    const [, dd, mm, yy, sign, rawAmount, description] = m;
+    const amount = parseItalianNumber(rawAmount);
+    if (Number.isNaN(amount) || amount === 0) continue;
+
+    rows.push({
+      occurredOn: `${2000 + parseInt(yy, 10)}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`,
+      description: description.trim() || DEFAULT_DESCRIPTION,
+      amount,
+      // "Dare" = uscita dal conto (spesa), "Avere" = entrata (accredito) -
+      // convenzione standard degli estratti conto italiani.
+      type: sign === 'A' ? 'income' : 'expense',
+    });
+  }
+
+  return rows;
+}
+
+/**
+ * Estrae le transazioni dal testo OCR/PDF di un estratto conto. Prova prima
+ * il formato "DATA SEGNO IMPORTO VALUTA DESCRIZIONE" (vedi sopra), che copre
+ * diverse banche italiane e non richiede alcuna euristica sul segno; se non
+ * trova nulla, ricade sull'euristica generica (riga che inizia con una data
+ * dd/mm/yyyy e termina con un importo): il segno (+/-) davanti all'importo,
+ * se presente, determina entrata/uscita, altrimenti si usa un'euristica
+ * sulla descrizione. In entrambi i casi il risultato va sempre confermato
+ * dall'utente prima di importare.
  */
 export function parseStatementText(text: string): ParsedStatementRow[] {
   const lines = text
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
+
+  const bankFormatRows = parseBankStatementDareAvere(lines);
+  if (bankFormatRows.length > 0) return bankFormatRows;
 
   const rows: ParsedStatementRow[] = [];
 

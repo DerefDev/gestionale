@@ -59,6 +59,7 @@ export default function LoginPage() {
             <label className="label">Email</label>
             <input
               type="email"
+              autoComplete="email"
               required
               className="input"
               value={email}
@@ -69,6 +70,7 @@ export default function LoginPage() {
             <label className="label">Password</label>
             <input
               type="password"
+              autoComplete="current-password"
               required
               className="input"
               value={password}
