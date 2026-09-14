@@ -72,6 +72,11 @@ export function PayslipConfirmForm({
   // caso il resto dell'app usa la stima CCNL di default.
   const [detectedFerieRate, setDetectedFerieRate] = useState<number | null>(null);
   const [detectedRolRate, setDetectedRolRate] = useState<number | null>(null);
+  // Data di stampa del cedolino ("Stampato dd/mm/yyyy"), se l'OCR la trova:
+  // usata come stima provvisoria della data di accredito (piu' vicina alla
+  // realta' di un fisso "giorno 27 del mese"), finche' non arriva quella
+  // vera importando l'estratto conto - vedi handleSubmit piu' sotto.
+  const [extractedPrintedDate, setExtractedPrintedDate] = useState<string | null>(null);
 
   // Consuma il flag "Inietta Cedolino Demo" della Dev Toolbar al mount.
   useEffect(() => {
@@ -127,11 +132,13 @@ export function PayslipConfirmForm({
         periodYear,
       })
     );
+    setExtractedPrintedDate(fields.printedDate);
   }
 
   function applyDemo() {
     setSuccess(false);
     setRawOcrText(DEMO_PAYSLIP.rawOcrText);
+    setExtractedPrintedDate(null);
     const now = new Date();
     setForm((f) => ({
       ...f,
@@ -225,10 +232,15 @@ export function PayslipConfirmForm({
       transactionId = existingTransaction.id;
       salaryDateConfirmed = true;
     } else {
-      // Nessuna transazione da riusare: creane una nuova con la data
-      // approssimata (giorno 27 del mese di competenza) - verra' corretta
-      // con la data reale quando/se importerai l'estratto conto di quel
-      // mese (vedi StatementImporter.tsx).
+      // Nessuna transazione da riusare: creane una nuova con una data
+      // PROVVISORIA - verra' corretta con la data reale di accredito
+      // quando/se importerai l'estratto conto di quel mese (vedi
+      // StatementImporter.tsx). Preferisce la data di stampa del cedolino
+      // stesso ("Stampato dd/mm/yyyy", estratta dall'OCR - di solito piu'
+      // vicina alla realta' dello stipendio, accreditato il mese
+      // successivo, rispetto a una stima fissa), altrimenti il giorno 27
+      // del mese di competenza.
+      const provisionalDate = extractedPrintedDate ?? toISODate(new Date(periodYear, periodMonth - 1, 27));
       const { data: transaction, error: txError } = await supabase
         .from('transactions')
         .insert({
@@ -238,7 +250,7 @@ export function PayslipConfirmForm({
           amount: net,
           category: 'stipendio',
           description,
-          occurred_on: toISODate(new Date(periodYear, periodMonth - 1, 27)),
+          occurred_on: provisionalDate,
           source: 'payslip',
         })
         .select()
@@ -301,6 +313,7 @@ export function PayslipConfirmForm({
     setRawOcrText(null);
     setDetectedFerieRate(null);
     setDetectedRolRate(null);
+    setExtractedPrintedDate(null);
     onSaved();
   };
 

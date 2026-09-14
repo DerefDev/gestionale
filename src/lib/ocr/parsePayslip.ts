@@ -31,6 +31,15 @@ export interface ParsedPayslipFields {
   ferieMaturatiCumulative: number | null;
   /** ROL + Ex Festività MATURATI cumulativamente dall'assunzione (somma delle due righe, non il residuo). */
   rolMaturatiCumulative: number | null;
+  /**
+   * Data di stampa del cedolino ("Stampato dd/mm/yyyy"), formato ISO
+   * YYYY-MM-DD. Usata come data PROVVISORIA della transazione stipendio
+   * (di solito più vicina alla data reale di accredito, che avviene il
+   * mese successivo, rispetto a una stima fissa come il 27 del mese di
+   * competenza) finché non viene corretta con la data reale importando
+   * l'estratto conto - vedi PayslipConfirmForm e StatementImporter.
+   */
+  printedDate: string | null;
 }
 
 const MONTHS_IT = [
@@ -332,6 +341,17 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
     hireDate = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
   }
 
+  // Data di stampa del cedolino ("Stampato 04/09/2026 ore 18:11:37", in alto
+  // sul documento): usata come stima provvisoria della data di accredito
+  // dello stipendio finche' non arriva quella reale dall'estratto conto -
+  // vedi commento su ParsedPayslipFields.printedDate.
+  let printedDate: string | null = null;
+  const printedDateMatch = normalized.match(/stampat[oa](?:\s+il)?[:\s]*([0-3]?\d)\/([01]?\d)\/(\d{4})/i);
+  if (printedDateMatch) {
+    const [, dd, mm, yyyy] = printedDateMatch;
+    printedDate = `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  }
+
   let periodMonth: number | null = null;
   let periodYear: number | null = null;
   const monthYearMatch = normalized.match(
@@ -358,6 +378,7 @@ export function parsePayslipText(text: string): ParsedPayslipFields {
     hireDate,
     ferieMaturatiCumulative,
     rolMaturatiCumulative,
+    printedDate,
   };
 }
 

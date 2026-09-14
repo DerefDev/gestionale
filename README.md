@@ -442,35 +442,49 @@ Nella pagina Cedolini, oltre al saldo attuale:
   prima di importare in blocco le transazioni selezionate. Per i formati "DATA
   SEGNO(D/A) IMPORTO VALUTA DESCRIZIONE" (comuni a diverse banche italiane) il segno
   entrata/uscita viene letto direttamente dalla lettera D (Dare)/A (Avere), non
-  indovinato dalla descrizione. Ogni riga riceve anche una categoria suggerita in
-  base a parole chiave nella causale/esercente (es. "BAR"/"RISTORANTE" → svago,
-  "CANONE"/"AFFITTO" → affitto, "SUPERSTORE"/"CONAD" → spesa, "PETROLI"/"AUTOSTRADA"
-  → trasporti, "FARMACIA"/"OTTICA" → salute, "RIMBORSO" → rimborso) solo se quella
-  categoria esiste già tra le tue; altrimenti resta il default generico. È sempre e
-  solo un punto di partenza: correggibile riga per riga nella tabella di conferma, e
-  restando modificabile anche dopo l'import — vedi il punto successivo.
+  indovinato dalla descrizione.
+- **Categoria suggerita in base a parole chiave**: ogni riga importata riceve una
+  categoria suggerita cercando parole chiave nella causale/esercente (es.
+  "BAR"/"RISTORANTE" → svago, "CANONE"/"AFFITTO" → affitto, "SUPERSTORE"/"CONAD" →
+  spesa, "PETROLI"/"AUTOSTRADA" → trasporti, "FARMACIA"/"OTTICA" → salute,
+  "RIMBORSO" → rimborso), solo se quella categoria esiste già tra le tue. Se nessuna
+  parola chiave scatta (es. bollette luce/gas, ricariche di carte prepagate,
+  addebiti PayPal generici), la riga resta nella categoria generica "altro" — non
+  viene mai forzata su una categoria "a caso" solo perché compare per prima in
+  ordine alfabetico nella tua lista. Sempre e solo un punto di partenza:
+  correggibile riga per riga nella tabella di conferma, e restando modificabile
+  anche dopo l'import — vedi il punto successivo.
 - **Transazioni modificabili dopo il salvataggio**: nella lista transazioni di
   Finanza, il pulsante "modifica" (assente per le righe di un trasferimento, che
   restano una coppia collegata) apre la stessa riga in modifica — data, tipo,
   categoria, importo, descrizione — senza dover eliminare e ricreare la
   transazione. Utile soprattutto per correggere la categorizzazione automatica
   dell'import estratto conto quando la parola chiave non basta o manca.
-- **Niente doppio conteggio dello stipendio** (cedolino + estratto conto): lo
-  stipendio viene tipicamente accreditato in banca il mese successivo a quello di
-  competenza del cedolino (es. cedolino di luglio, bonifico ricevuto ai primi di
-  agosto), quindi la transazione creata confermando un cedolino usa una data
-  approssimata (giorno 27 del mese di competenza). Quando importi l'estratto conto
-  che contiene l'accredito reale, se il suo importo coincide con il netto di un
-  cedolino la cui transazione non ha ancora una data confermata, quella riga
-  **non genera una nuova transazione**: aggiorna solo la data di quella già
-  esistente con quella reale del bonifico. Questo copre il caso di un cedolino
-  registrato prima dell'estratto conto. Se invece importi PRIMA l'estratto conto e
-  SOLO DOPO il cedolino dello stesso mese, vale il percorso inverso: confermando il
-  cedolino, l'app cerca una transazione di entrata già esistente con lo stesso netto
-  (non ancora collegata a nessun cedolino) e la riusa invece di crearne una seconda —
-  in entrambi gli ordini di caricamento, un solo accredito stipendio, con la data
-  reale. Il confronto è **sempre per importo** (mai per il nome del datore di
-  lavoro nella causale), quindi funziona indipendentemente da chi ti paga.
+- **Niente doppio conteggio di stipendi e abbonamenti già registrati**: due
+  controlli automatici, entrambi per **importo** (mai per nome dell'esercente/causale):
+  - *Stipendio*: lo stipendio viene tipicamente accreditato in banca il mese
+    successivo a quello di competenza del cedolino, quindi la transazione creata
+    confermando un cedolino usa una data provvisoria (la data di stampa del
+    cedolino stesso se l'OCR la trova — "Stampato dd/mm/yyyy" — altrimenti il
+    giorno 27 del mese di competenza). Se un'entrata dell'estratto conto coincide
+    per importo con il netto di un cedolino la cui transazione non ha ancora una
+    data confermata, la riga viene segnalata come possibile doppione: se la
+    selezioni, **non genera una nuova transazione**, aggiorna solo la data di
+    quella già esistente con quella reale del bonifico. Funziona anche
+    nell'ordine inverso (estratto conto importato prima del cedolino): confermando
+    il cedolino, l'app cerca una transazione di entrata già esistente con lo
+    stesso netto (non ancora collegata a nessun cedolino) e la riusa invece di
+    crearne una seconda.
+  - *Abbonamenti*: se un'uscita dell'estratto conto coincide per importo (ed è
+    entro una decina di giorni di data) con un addebito già registrato
+    dall'automazione notturna abbonamenti, viene segnalata come possibile
+    doppione allo stesso modo.
+  - In entrambi i casi la riga resta **sempre visibile in tabella con la sua
+    checkbox, ma deselezionata di default**, con una spiegazione in rosso sotto
+    la descrizione (es. "Cedolino luglio 2026 già caricato nel gestionale" o
+    "Spotify già presente nel gestionale"): sei sempre tu a decidere se
+    selezionarla (per correggere la data di un cedolino, o perché in realtà non
+    era un doppione).
 
 ---
 

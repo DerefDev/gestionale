@@ -9,26 +9,54 @@ import { formatMonthYear } from '@/lib/format';
 import { CategorySelect } from './CategorySelect';
 import type { Account, Category, TransactionType } from '@/types/database.types';
 
+interface DuplicateWarning {
+  label: string;
+  /**
+   * 'payslip': la riga corrisponde per importo a un cedolino gia' registrato
+   * la cui transazione stipendio non ha ancora una data reale di accredito
+   * (payslips.salary_date_confirmed = false). Se l'utente seleziona
+   * comunque la riga, al salvataggio NON viene inserita una nuova
+   * transazione: si aggiorna solo la data di quella gia' esistente, cosi'
+   * lo stipendio non viene conteggiato due volte. Vedi anche
+   * PayslipConfirmForm, che gestisce il caso opposto (estratto conto
+   * importato prima del cedolino).
+   *
+   * 'subscription': la riga corrisponde per importo e data (±10 giorni) a
+   * un addebito gia' registrato dall'automazione abbonamenti
+   * (transactions.source = 'subscription'). Se l'utente la seleziona
+   * comunque, si comporta come una riga normale (nuova transazione): serve
+   * per i casi in cui NON e' davvero un doppione (es. un secondo addebito
+   * imprevisto dello stesso importo).
+   */
+  kind: 'payslip' | 'subscription';
+  payslipId?: string;
+  transactionId?: string;
+}
+
 interface EditableRow extends ParsedStatementRow {
   included: boolean;
   category: string;
-  /**
-   * Se presente, questa riga corrisponde per importo a un cedolino gia'
-   * registrato la cui transazione stipendio non ha ancora una data reale di
-   * accredito (payslips.salary_date_confirmed = false). Al salvataggio NON
-   * viene inserita come nuova transazione: aggiorna solo la data di quella
-   * gia' esistente, cosi' lo stipendio non viene conteggiato due volte (una
-   * dal cedolino, una dall'estratto conto). Vedi anche PayslipConfirmForm,
-   * che gestisce il caso opposto (estratto conto importato prima del
-   * cedolino).
-   */
-  reconcile?: { payslipId: string; transactionId: string; periodLabel: string };
+  duplicateWarning?: DuplicateWarning;
 }
 
 const EXCEL_EXTENSIONS = /\.(xlsx|xls|csv)$/i;
 
 function defaultCategoryFor(type: TransactionType, categories: Category[]): string {
+  // "altro" e' pensato come cestino generico per tutto cio' che nessuna
+  // regola/euristica riconosce: va cercato esplicitamente per nome, non
+  // dedotto prendendo "la prima categoria del tipo" nell'array (che arriva
+  // ordinato ALFABETICAMENTE da useCategories - "abbonamenti" precede
+  // "affitto" e "altro" nell'alfabeto, quindi finiva per diventare il
+  // default per qualunque spesa non riconosciuta, es. bollette luce/gas o
+  // ricariche prepagate scambiate per abbonamenti).
+  const altro = categories.find((c) => c.type === type && c.name.toLowerCase() === 'altro');
+  if (altro) return altro.name;
   return categories.find((c) => c.type === type)?.name ?? 'altro';
+}
+
+function daysBetween(isoA: string, isoB: string): number {
+  const msPerDay = 24 * 60 * 60 * 1000;
+  return Math.abs((new Date(isoA + 'T00:00:00').getTime() - new Date(isoB + 'T00:00:00').getTime()) / msPerDay);
 }
 
 /**
@@ -82,42 +110,71 @@ export function StatementImporter({
         return;
       }
 
-      // Cedolini gia' registrati la cui transazione stipendio non ha ancora
-      // una data reale di accredito: ogni entrata dell'estratto conto il cui
-      // importo coincide con uno di questi nette "riconcilia" quel cedolino
-      // (aggiorna solo la data) invece di generare un accredito duplicato.
       const supabase = createClient();
-      const { data: unreconciled } = await supabase
-        .from('payslips')
-        .select('id, net, period_month, period_year, transaction_id')
-        .eq('salary_date_confirmed', false)
-        .not('transaction_id', 'is', null);
 
-      const available = (unreconciled ?? []).slice();
+      // Due fonti di possibili doppioni, controllate in parallelo:
+      // 1. Cedolini gia' registrati la cui transazione stipendio non ha
+      //    ancora una data reale di accredito (payslips.salary_date_confirmed
+      //    = false): un'entrata con lo stesso netto e' quasi certamente lo
+      //    stesso stipendio, non un secondo accredito.
+      // 2. Addebiti gia' registrati dall'automazione abbonamenti
+      //    (transactions.source = 'subscription'): un'uscita con lo stesso
+      //    importo a pochi giorni di distanza e' quasi certamente lo stesso
+      //    addebito ricorrente, non uno aggiuntivo.
+      const [{ data: unreconciledPayslips }, { data: subscriptionCharges }] = await Promise.all([
+        supabase
+          .from('payslips')
+          .select('id, net, period_month, period_year, transaction_id')
+          .eq('salary_date_confirmed', false)
+          .not('transaction_id', 'is', null),
+        supabase.from('transactions').select('id, amount, occurred_on, description').eq('source', 'subscription'),
+      ]);
+
+      const availablePayslips = (unreconciledPayslips ?? []).slice();
+      const availableSubscriptionCharges = (subscriptionCharges ?? []).slice();
 
       setRows(
         parsed.map((r) => {
-          let reconcile: EditableRow['reconcile'];
+          let duplicateWarning: DuplicateWarning | undefined;
+
           if (r.type === 'income') {
-            const matchIdx = available.findIndex((p) => Math.abs(Number(p.net) - r.amount) < 0.005);
-            if (matchIdx !== -1) {
-              const p = available[matchIdx];
-              available.splice(matchIdx, 1); // non riusare lo stesso cedolino per piu' righe
-              reconcile = {
+            const idx = availablePayslips.findIndex((p) => Math.abs(Number(p.net) - r.amount) < 0.005);
+            if (idx !== -1) {
+              const p = availablePayslips[idx];
+              availablePayslips.splice(idx, 1); // non riusare lo stesso cedolino per piu' righe
+              duplicateWarning = {
+                kind: 'payslip',
                 payslipId: p.id,
                 transactionId: p.transaction_id as string,
-                periodLabel: formatMonthYear(p.period_month, p.period_year),
+                label: `Cedolino ${formatMonthYear(p.period_month, p.period_year)} già caricato nel gestionale`,
+              };
+            }
+          } else {
+            const idx = availableSubscriptionCharges.findIndex(
+              (tx) => Math.abs(Number(tx.amount) - r.amount) < 0.005 && daysBetween(tx.occurred_on, r.occurredOn) <= 10
+            );
+            if (idx !== -1) {
+              const tx = availableSubscriptionCharges[idx];
+              availableSubscriptionCharges.splice(idx, 1); // non riusare lo stesso addebito per piu' righe
+              duplicateWarning = {
+                kind: 'subscription',
+                label: `${tx.description ?? 'Abbonamento'} già presente nel gestionale`,
               };
             }
           }
+
           return {
             ...r,
-            included: true,
+            // Un possibile doppione parte deselezionato: l'utente lo vede
+            // sempre in tabella, con la spiegazione sotto, e decide lui se
+            // selezionarlo (per correggere la data di un cedolino, o perche'
+            // non e' davvero un doppione).
+            included: duplicateWarning == null,
             category:
-              reconcile != null
+              duplicateWarning?.kind === 'payslip'
                 ? 'stipendio'
                 : (guessCategoryFromDescription(r.description, r.type, categories) ?? defaultCategoryFor(r.type, categories)),
-            reconcile,
+            duplicateWarning,
           };
         })
       );
@@ -134,8 +191,9 @@ export function StatementImporter({
 
   const includedRows = rows?.filter((r) => r.included) ?? [];
   const includedCount = includedRows.length;
-  const reconcileCount = includedRows.filter((r) => r.reconcile).length;
+  const reconcileCount = includedRows.filter((r) => r.duplicateWarning?.kind === 'payslip').length;
   const insertCount = includedCount - reconcileCount;
+  const duplicateCount = rows?.filter((r) => r.duplicateWarning).length ?? 0;
 
   const handleImport = async () => {
     if (!rows || !accountId) return;
@@ -158,8 +216,8 @@ export function StatementImporter({
       return;
     }
 
-    const toReconcile = included.filter((r) => r.reconcile);
-    const toInsert = included.filter((r) => !r.reconcile);
+    const toReconcile = included.filter((r) => r.duplicateWarning?.kind === 'payslip');
+    const toInsert = included.filter((r) => r.duplicateWarning?.kind !== 'payslip');
 
     // Riga per riga: aggiorna solo la data della transazione stipendio gia'
     // esistente (mai una nuova transazione) e marca il cedolino come
@@ -168,7 +226,7 @@ export function StatementImporter({
       const { error: updateTxError } = await supabase
         .from('transactions')
         .update({ occurred_on: r.occurredOn })
-        .eq('id', r.reconcile!.transactionId);
+        .eq('id', r.duplicateWarning!.transactionId!);
       if (updateTxError) {
         setSaving(false);
         setError(updateTxError.message);
@@ -177,7 +235,7 @@ export function StatementImporter({
       const { error: updatePayslipError } = await supabase
         .from('payslips')
         .update({ salary_date_confirmed: true })
-        .eq('id', r.reconcile!.payslipId);
+        .eq('id', r.duplicateWarning!.payslipId!);
       if (updatePayslipError) {
         setSaving(false);
         setError(updatePayslipError.message);
@@ -304,14 +362,16 @@ export function StatementImporter({
                         value={r.description}
                         onChange={(e) => updateRow(idx, { description: e.target.value })}
                       />
-                      {r.reconcile && (
-                        <p className="text-[10px] text-positive mt-0.5">
-                          → Cedolino {r.reconcile.periodLabel}: aggiorna solo la data (nessuna nuova
-                          transazione, evita il doppio conteggio dello stipendio)
+                      {r.duplicateWarning && (
+                        <p className="text-[10px] text-negative mt-0.5">
+                          {r.duplicateWarning.label}
+                          {r.duplicateWarning.kind === 'payslip'
+                            ? ' — seleziona solo per correggerne la data con quella reale del bonifico'
+                            : ' — seleziona solo se non è davvero lo stesso addebito'}
                         </p>
                       )}
                     </td>
-                    {r.reconcile ? (
+                    {r.duplicateWarning?.kind === 'payslip' ? (
                       // Riga di riconciliazione: solo checkbox e data contano al salvataggio
                       // (vedi handleImport) - tipo/categoria/importo restano quelli del
                       // cedolino gia' registrato, mostrati qui solo a titolo informativo.
@@ -367,6 +427,8 @@ export function StatementImporter({
               {includedCount} transazioni selezionate su {rows.length}
               {reconcileCount > 0 &&
                 ` (${reconcileCount} aggiornano solo la data di uno stipendio già registrato)`}
+              {duplicateCount > 0 &&
+                ` — ${duplicateCount} segnalate come possibili doppioni e deselezionate di default`}
             </p>
             <div className="flex gap-2">
               <button onClick={() => setRows(null)} className="btn-secondary text-xs">
