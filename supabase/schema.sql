@@ -151,6 +151,19 @@ create table if not exists public.payslips (
   rol_monthly_rate numeric(6,3),
   account_id uuid not null references public.accounts(id) on delete cascade,
   transaction_id uuid references public.transactions(id) on delete set null,
+  -- True quando la transazione collegata (transaction_id) riporta gia' la
+  -- data REALE di accredito in banca, non piu' l'approssimazione usata al
+  -- momento della conferma del cedolino (giorno 27 del mese di competenza,
+  -- perche' lo stipendio arriva tipicamente il mese successivo). Diventa
+  -- true in uno di due modi: (a) importando l'estratto conto che contiene
+  -- l'accredito reale, la data della transazione viene corretta con quella
+  -- del bonifico invece di creare una seconda transazione duplicata; (b) se
+  -- l'estratto conto viene caricato PRIMA del cedolino, la conferma del
+  -- cedolino trova e riusa quella transazione (stesso importo netto, non
+  -- ancora collegata a nessun cedolino) invece di crearne una nuova. Il
+  -- match e' sempre per importo (netto), mai per nome della causale/datore
+  -- di lavoro. Vedi StatementImporter.tsx e PayslipConfirmForm.tsx.
+  salary_date_confirmed boolean not null default false,
   raw_ocr_text text,
   notes text,
   created_at timestamptz not null default now(),
@@ -159,6 +172,7 @@ create table if not exists public.payslips (
 
 alter table public.payslips add column if not exists ferie_monthly_rate numeric(6,3);
 alter table public.payslips add column if not exists rol_monthly_rate numeric(6,3);
+alter table public.payslips add column if not exists salary_date_confirmed boolean not null default false;
 
 -- Migrazione da versioni precedenti dello schema (colonne rinominate da
 -- ferie_accrued/rol_accrued, che modellavano un incremento mensile da

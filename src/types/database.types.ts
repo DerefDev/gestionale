@@ -58,6 +58,8 @@ export type Payslip = {
   // assunzione + maturato cumulativo via OCR); null se non rilevabile.
   ferie_monthly_rate: number | null;
   rol_monthly_rate: number | null;
+  /** True se transaction_id riporta gia' la data reale di accredito in banca (vedi commento in schema.sql). */
+  salary_date_confirmed: boolean;
   transaction_id: string | null;
   account_id: string;
   raw_ocr_text: string | null;

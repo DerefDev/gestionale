@@ -4,12 +4,24 @@ import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { extractText } from '@/lib/ocr/parsePayslip';
 import { parseStatementExcel, parseStatementText, type ParsedStatementRow } from '@/lib/statements/parseStatement';
+import { formatMonthYear } from '@/lib/format';
 import { CategorySelect } from './CategorySelect';
 import type { Account, Category, TransactionType } from '@/types/database.types';
 
 interface EditableRow extends ParsedStatementRow {
   included: boolean;
   category: string;
+  /**
+   * Se presente, questa riga corrisponde per importo a un cedolino gia'
+   * registrato la cui transazione stipendio non ha ancora una data reale di
+   * accredito (payslips.salary_date_confirmed = false). Al salvataggio NON
+   * viene inserita come nuova transazione: aggiorna solo la data di quella
+   * gia' esistente, cosi' lo stipendio non viene conteggiato due volte (una
+   * dal cedolino, una dall'estratto conto). Vedi anche PayslipConfirmForm,
+   * che gestisce il caso opposto (estratto conto importato prima del
+   * cedolino).
+   */
+  reconcile?: { payslipId: string; transactionId: string; periodLabel: string };
 }
 
 const EXCEL_EXTENSIONS = /\.(xlsx|xls|csv)$/i;
@@ -69,8 +81,41 @@ export function StatementImporter({
         return;
       }
 
+      // Cedolini gia' registrati la cui transazione stipendio non ha ancora
+      // una data reale di accredito: ogni entrata dell'estratto conto il cui
+      // importo coincide con uno di questi nette "riconcilia" quel cedolino
+      // (aggiorna solo la data) invece di generare un accredito duplicato.
+      const supabase = createClient();
+      const { data: unreconciled } = await supabase
+        .from('payslips')
+        .select('id, net, period_month, period_year, transaction_id')
+        .eq('salary_date_confirmed', false)
+        .not('transaction_id', 'is', null);
+
+      const available = (unreconciled ?? []).slice();
+
       setRows(
-        parsed.map((r) => ({ ...r, included: true, category: defaultCategoryFor(r.type, categories) }))
+        parsed.map((r) => {
+          let reconcile: EditableRow['reconcile'];
+          if (r.type === 'income') {
+            const matchIdx = available.findIndex((p) => Math.abs(Number(p.net) - r.amount) < 0.005);
+            if (matchIdx !== -1) {
+              const p = available[matchIdx];
+              available.splice(matchIdx, 1); // non riusare lo stesso cedolino per piu' righe
+              reconcile = {
+                payslipId: p.id,
+                transactionId: p.transaction_id as string,
+                periodLabel: formatMonthYear(p.period_month, p.period_year),
+              };
+            }
+          }
+          return {
+            ...r,
+            included: true,
+            category: reconcile ? 'stipendio' : defaultCategoryFor(r.type, categories),
+            reconcile,
+          };
+        })
       );
     } catch (err: any) {
       setError(err.message ?? 'Errore durante la lettura del file.');
@@ -83,7 +128,10 @@ export function StatementImporter({
     setRows((prev) => (prev ? prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)) : prev));
   };
 
-  const includedCount = rows?.filter((r) => r.included).length ?? 0;
+  const includedRows = rows?.filter((r) => r.included) ?? [];
+  const includedCount = includedRows.length;
+  const reconcileCount = includedRows.filter((r) => r.reconcile).length;
+  const insertCount = includedCount - reconcileCount;
 
   const handleImport = async () => {
     if (!rows || !accountId) return;
@@ -99,9 +147,42 @@ export function StatementImporter({
       return;
     }
 
-    const toInsert = rows
-      .filter((r) => r.included)
-      .map((r) => ({
+    const included = rows.filter((r) => r.included);
+    if (included.length === 0) {
+      setSaving(false);
+      setError('Seleziona almeno una transazione da importare.');
+      return;
+    }
+
+    const toReconcile = included.filter((r) => r.reconcile);
+    const toInsert = included.filter((r) => !r.reconcile);
+
+    // Riga per riga: aggiorna solo la data della transazione stipendio gia'
+    // esistente (mai una nuova transazione) e marca il cedolino come
+    // riconciliato, cosi' non verra' piu' proposto come match in futuro.
+    for (const r of toReconcile) {
+      const { error: updateTxError } = await supabase
+        .from('transactions')
+        .update({ occurred_on: r.occurredOn })
+        .eq('id', r.reconcile!.transactionId);
+      if (updateTxError) {
+        setSaving(false);
+        setError(updateTxError.message);
+        return;
+      }
+      const { error: updatePayslipError } = await supabase
+        .from('payslips')
+        .update({ salary_date_confirmed: true })
+        .eq('id', r.reconcile!.payslipId);
+      if (updatePayslipError) {
+        setSaving(false);
+        setError(updatePayslipError.message);
+        return;
+      }
+    }
+
+    if (toInsert.length > 0) {
+      const rowsToInsert = toInsert.map((r) => ({
         user_id: user.id,
         account_id: accountId,
         type: r.type,
@@ -111,21 +192,15 @@ export function StatementImporter({
         occurred_on: r.occurredOn,
         source: 'statement_import' as const,
       }));
-
-    if (toInsert.length === 0) {
-      setSaving(false);
-      setError('Seleziona almeno una transazione da importare.');
-      return;
+      const { error: insertError } = await supabase.from('transactions').insert(rowsToInsert);
+      if (insertError) {
+        setSaving(false);
+        setError(insertError.message);
+        return;
+      }
     }
 
-    const { error: insertError } = await supabase.from('transactions').insert(toInsert);
     setSaving(false);
-
-    if (insertError) {
-      setError(insertError.message);
-      return;
-    }
-
     setRows(null);
     onImported();
   };
@@ -225,39 +300,58 @@ export function StatementImporter({
                         value={r.description}
                         onChange={(e) => updateRow(idx, { description: e.target.value })}
                       />
+                      {r.reconcile && (
+                        <p className="text-[10px] text-positive mt-0.5">
+                          → Cedolino {r.reconcile.periodLabel}: aggiorna solo la data (nessuna nuova
+                          transazione, evita il doppio conteggio dello stipendio)
+                        </p>
+                      )}
                     </td>
-                    <td className="py-1 px-2">
-                      <select
-                        className="input py-1 text-xs"
-                        value={r.type}
-                        onChange={(e) => {
-                          const type = e.target.value as TransactionType;
-                          updateRow(idx, { type, category: defaultCategoryFor(type, categories) });
-                        }}
-                      >
-                        <option value="income">Entrata</option>
-                        <option value="expense">Uscita</option>
-                      </select>
-                    </td>
-                    <td className="py-1 px-2">
-                      <CategorySelect
-                        type={r.type}
-                        categories={categories}
-                        value={r.category}
-                        onChange={(name) => updateRow(idx, { category: name })}
-                        onCategoryCreated={onCategoriesChanged}
-                      />
-                    </td>
-                    <td className="py-1 px-2">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        className="input py-1 text-xs text-right"
-                        value={r.amount}
-                        onChange={(e) => updateRow(idx, { amount: parseFloat(e.target.value) || 0 })}
-                      />
-                    </td>
+                    {r.reconcile ? (
+                      // Riga di riconciliazione: solo checkbox e data contano al salvataggio
+                      // (vedi handleImport) - tipo/categoria/importo restano quelli del
+                      // cedolino gia' registrato, mostrati qui solo a titolo informativo.
+                      <>
+                        <td className="py-1 px-2 text-xs opacity-60">Entrata</td>
+                        <td className="py-1 px-2 text-xs opacity-60 capitalize">{r.category}</td>
+                        <td className="py-1 px-2 text-xs text-right opacity-60">{r.amount.toFixed(2)}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="py-1 px-2">
+                          <select
+                            className="input py-1 text-xs"
+                            value={r.type}
+                            onChange={(e) => {
+                              const type = e.target.value as TransactionType;
+                              updateRow(idx, { type, category: defaultCategoryFor(type, categories) });
+                            }}
+                          >
+                            <option value="income">Entrata</option>
+                            <option value="expense">Uscita</option>
+                          </select>
+                        </td>
+                        <td className="py-1 px-2">
+                          <CategorySelect
+                            type={r.type}
+                            categories={categories}
+                            value={r.category}
+                            onChange={(name) => updateRow(idx, { category: name })}
+                            onCategoryCreated={onCategoriesChanged}
+                          />
+                        </td>
+                        <td className="py-1 px-2">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            className="input py-1 text-xs text-right"
+                            value={r.amount}
+                            onChange={(e) => updateRow(idx, { amount: parseFloat(e.target.value) || 0 })}
+                          />
+                        </td>
+                      </>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -265,13 +359,21 @@ export function StatementImporter({
           </div>
 
           <div className="flex items-center justify-between mt-3">
-            <p className="text-xs opacity-60">{includedCount} transazioni selezionate su {rows.length}</p>
+            <p className="text-xs opacity-60">
+              {includedCount} transazioni selezionate su {rows.length}
+              {reconcileCount > 0 &&
+                ` (${reconcileCount} aggiornano solo la data di uno stipendio già registrato)`}
+            </p>
             <div className="flex gap-2">
               <button onClick={() => setRows(null)} className="btn-secondary text-xs">
                 Annulla
               </button>
               <button onClick={handleImport} disabled={saving || includedCount === 0} className="btn-primary text-xs">
-                {saving ? 'Importazione...' : `Importa ${includedCount} transazioni`}
+                {saving
+                  ? 'Importazione...'
+                  : reconcileCount > 0
+                    ? `Importa ${insertCount} nuove + aggiorna ${reconcileCount} stipendi`
+                    : `Importa ${insertCount} transazioni`}
               </button>
             </div>
           </div>

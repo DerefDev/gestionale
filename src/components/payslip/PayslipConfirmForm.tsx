@@ -174,30 +174,87 @@ export function PayslipConfirmForm({
     const periodMonth = parseInt(form.periodMonth, 10);
     const periodYear = parseInt(form.periodYear, 10);
     const net = parseFloat(form.net);
+    const description = `Stipendio ${form.periodMonth}/${form.periodYear}`;
 
-    // 1. Crea la transazione di accredito stipendio.
-    const { data: transaction, error: txError } = await supabase
-      .from('transactions')
-      .insert({
-        user_id: user.id,
-        account_id: form.accountId,
-        type: 'income',
-        amount: net,
-        category: 'stipendio',
-        description: `Stipendio ${form.periodMonth}/${form.periodYear}`,
-        occurred_on: toISODate(new Date(periodYear, periodMonth - 1, 27)),
-        source: 'payslip',
-      })
-      .select()
-      .single();
+    // 0. Lo stipendio arriva tipicamente in banca il mese successivo (o
+    // dopo) rispetto al mese di competenza del cedolino: se l'estratto
+    // conto con quell'accredito e' gia' stato importato PRIMA di questo
+    // cedolino, esiste gia' una transazione di entrata con lo stesso
+    // importo netto, non ancora collegata a nessun cedolino. In quel caso
+    // la riusiamo (correggendone categoria/descrizione) invece di creare
+    // una seconda transazione duplicata - stesso importo, stessa data
+    // reale, un solo accredito. Il match e' sempre per importo, mai per il
+    // nome del datore di lavoro nella causale.
+    const windowStart = toISODate(new Date(periodYear, periodMonth - 1, 1));
+    const windowEnd = toISODate(new Date(periodYear, periodMonth + 2, 0));
 
-    if (txError || !transaction) {
-      setError(txError?.message ?? 'Errore nella creazione della transazione.');
-      setBusy(false);
-      return;
+    const [{ data: candidates }, { data: linkedPayslips }] = await Promise.all([
+      supabase
+        .from('transactions')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('type', 'income')
+        .eq('amount', net)
+        .gte('occurred_on', windowStart)
+        .lte('occurred_on', windowEnd)
+        .order('occurred_on', { ascending: true }),
+      supabase.from('payslips').select('transaction_id').not('transaction_id', 'is', null),
+    ]);
+
+    const alreadyLinkedIds = new Set((linkedPayslips ?? []).map((p) => p.transaction_id));
+    const existingTransaction = (candidates ?? []).find((t) => !alreadyLinkedIds.has(t.id)) ?? null;
+
+    let transactionId: string;
+    let salaryDateConfirmed: boolean;
+
+    if (existingTransaction) {
+      // Riusa la transazione gia' importata dall'estratto conto: e' gia' la
+      // data reale di accredito, non serve altro che allinearne
+      // categoria/descrizione a quelle di un accredito stipendio "normale".
+      const { error: updateError } = await supabase
+        .from('transactions')
+        .update({ category: 'stipendio', description, source: 'payslip' })
+        .eq('id', existingTransaction.id);
+
+      if (updateError) {
+        setError(updateError.message);
+        setBusy(false);
+        return;
+      }
+
+      transactionId = existingTransaction.id;
+      salaryDateConfirmed = true;
+    } else {
+      // Nessuna transazione da riusare: creane una nuova con la data
+      // approssimata (giorno 27 del mese di competenza) - verra' corretta
+      // con la data reale quando/se importerai l'estratto conto di quel
+      // mese (vedi StatementImporter.tsx).
+      const { data: transaction, error: txError } = await supabase
+        .from('transactions')
+        .insert({
+          user_id: user.id,
+          account_id: form.accountId,
+          type: 'income',
+          amount: net,
+          category: 'stipendio',
+          description,
+          occurred_on: toISODate(new Date(periodYear, periodMonth - 1, 27)),
+          source: 'payslip',
+        })
+        .select()
+        .single();
+
+      if (txError || !transaction) {
+        setError(txError?.message ?? 'Errore nella creazione della transazione.');
+        setBusy(false);
+        return;
+      }
+
+      transactionId = transaction.id;
+      salaryDateConfirmed = false;
     }
 
-    // 2. Crea il cedolino collegato alla transazione appena creata.
+    // 2. Crea il cedolino collegato alla transazione (nuova o riusata).
     const { error: payslipError } = await supabase.from('payslips').insert({
       user_id: user.id,
       period_year: periodYear,
@@ -210,16 +267,31 @@ export function PayslipConfirmForm({
       ferie_monthly_rate: detectedFerieRate,
       rol_monthly_rate: detectedRolRate,
       account_id: form.accountId,
-      transaction_id: transaction.id,
+      transaction_id: transactionId,
+      salary_date_confirmed: salaryDateConfirmed,
       raw_ocr_text: rawOcrText,
     });
 
     setBusy(false);
 
     if (payslipError) {
-      // Rollback della transazione se il cedolino non si e' salvato, per non
-      // lasciare un accredito "orfano" senza cedolino associato.
-      await supabase.from('transactions').delete().eq('id', transaction.id);
+      // Rollback: se il cedolino non si e' salvato, non lasciare un
+      // accredito "orfano" senza cedolino associato. Se la transazione era
+      // stata riusata (gia' esistente da un estratto conto), NON la
+      // cancelliamo - resta comunque una transazione valida, ripristiniamo
+      // solo categoria/descrizione/source come prima del tentativo.
+      if (existingTransaction) {
+        await supabase
+          .from('transactions')
+          .update({
+            category: existingTransaction.category,
+            description: existingTransaction.description,
+            source: existingTransaction.source,
+          })
+          .eq('id', existingTransaction.id);
+      } else {
+        await supabase.from('transactions').delete().eq('id', transactionId);
+      }
       setError(payslipError.message);
       return;
     }

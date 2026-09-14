@@ -439,7 +439,26 @@ Nella pagina Cedolini, oltre al saldo attuale:
   conto di destinazione. Il riconoscimento di data/descrizione/importo/entrata-uscita
   è euristico (ogni banca esporta con un layout diverso): il risultato è sempre una
   tabella editabile — puoi correggere, ricategorizzare o escludere singole righe —
-  prima di importare in blocco le transazioni selezionate.
+  prima di importare in blocco le transazioni selezionate. Per i formati "DATA
+  SEGNO(D/A) IMPORTO VALUTA DESCRIZIONE" (comuni a diverse banche italiane) il segno
+  entrata/uscita viene letto direttamente dalla lettera D (Dare)/A (Avere), non
+  indovinato dalla descrizione.
+- **Niente doppio conteggio dello stipendio** (cedolino + estratto conto): lo
+  stipendio viene tipicamente accreditato in banca il mese successivo a quello di
+  competenza del cedolino (es. cedolino di luglio, bonifico ricevuto ai primi di
+  agosto), quindi la transazione creata confermando un cedolino usa una data
+  approssimata (giorno 27 del mese di competenza). Quando importi l'estratto conto
+  che contiene l'accredito reale, se il suo importo coincide con il netto di un
+  cedolino la cui transazione non ha ancora una data confermata, quella riga
+  **non genera una nuova transazione**: aggiorna solo la data di quella già
+  esistente con quella reale del bonifico. Questo copre il caso di un cedolino
+  registrato prima dell'estratto conto. Se invece importi PRIMA l'estratto conto e
+  SOLO DOPO il cedolino dello stesso mese, vale il percorso inverso: confermando il
+  cedolino, l'app cerca una transazione di entrata già esistente con lo stesso netto
+  (non ancora collegata a nessun cedolino) e la riusa invece di crearne una seconda —
+  in entrambi gli ordini di caricamento, un solo accredito stipendio, con la data
+  reale. Il confronto è **sempre per importo** (mai per il nome del datore di
+  lavoro nella causale), quindi funziona indipendentemente da chi ti paga.
 
 ---
 
