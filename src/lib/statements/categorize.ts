@@ -15,6 +15,11 @@ interface CategoryRule {
 
 const RULES: CategoryRule[] = [
   { pattern: /stipendio|salario/i, categoryName: 'stipendio', type: 'income' },
+  // Nome del datore di lavoro nella causale del bonifico: un'entrata da
+  // "I LABS INDUSTRY" e' quasi certamente lo stipendio, anche quando non
+  // corrisponde a nessun cedolino gia' registrato (es. prima ancora di
+  // caricare il cedolino di quel mese, o un importo diverso dal solito).
+  { pattern: /i\s*labs|\bindustry\b/i, categoryName: 'stipendio', type: 'income' },
   { pattern: /\bbonus\b/i, categoryName: 'bonus', type: 'income' },
   { pattern: /rimbors/i, categoryName: 'rimborso', type: 'income' },
 
