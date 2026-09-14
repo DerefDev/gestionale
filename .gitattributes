@@ -1,0 +1,10 @@
+# Tratta sempre questi tipi come binari: mai normalizzazione dei fine riga
+# (CRLF/LF), che su un file binario ne corromperebbe il contenuto.
+*.pdf binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.woff binary
+*.woff2 binary
+*.ttf binary

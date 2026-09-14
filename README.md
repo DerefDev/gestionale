@@ -9,6 +9,10 @@ Stack: **Next.js 14 (App Router, TypeScript) · Supabase (Postgres + Auth + RLS)
 Tailwind CSS · Chart.js · tesseract.js + pdfjs-dist (OCR client-side) · xlsx (import
 Excel/CSV client-side) · date-holidays · PWA**.
 
+> 📄 È disponibile anche un **[manuale PDF](docs/Manuale_Gestionale_Personale_Avanzato.pdf)**
+> con la stessa guida di questo README in formato stampabile/condivisibile, comprensivo di
+> indice e segnalibri di navigazione.
+
 ---
 
 ## Indice
