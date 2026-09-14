@@ -6,8 +6,8 @@ proprietario**, con architettura **100% serverless**: nessun backend proprio, so
 frontend Next.js + database/auth Supabase, distribuibile gratuitamente su Vercel.
 
 Stack: **Next.js 14 (App Router, TypeScript) · Supabase (Postgres + Auth + RLS) ·
-Tailwind CSS · Chart.js · tesseract.js + pdfjs-dist (OCR client-side) · date-holidays ·
-PWA**.
+Tailwind CSS · Chart.js · tesseract.js + pdfjs-dist (OCR client-side) · xlsx (import
+Excel/CSV client-side) · date-holidays · PWA**.
 
 ---
 
@@ -259,8 +259,8 @@ Quando `NEXT_PUBLIC_ENABLE_TEST_MODE=true`, in basso a destra compare un pannell
   dal client per nessun motivo (permessi `EXECUTE` revocati a `authenticated`/`anon`).
 - **Inietta Cedolino Demo**: ti porta sulla pagina "Cedolini & Ferie" e pre-compila
   il form di conferma con i dati del cedolino dimostrativo del Terziario (Netto
-  1.800€, Ferie +2,16 gg, ROL +5,33 h) — utile per testare rapidamente il flusso
-  completo senza caricare un file reale.
+  1.800€, Ferie residue 2,16 gg, ROL residuo 5,33 h) — utile per testare rapidamente
+  il flusso completo senza caricare un file reale.
 
 La Dev Toolbar **non viene mai renderizzata in Produzione**: è condizionata
 interamente da `NEXT_PUBLIC_ENABLE_TEST_MODE`, che nel `.env.production` è impostato
@@ -277,10 +277,13 @@ un'unica operazione:
 2. Elimina la riga `payslips`.
 3. Elimina la transazione di accredito collegata.
 
-Il saldo ferie/ROL (vista `leave_balances`, somma di tutti i `ferie_accrued`/
-`rol_accrued` dei cedolini registrati) si ricalcola automaticamente perché è una
-vista, non un contatore denormalizzato: appena il cedolino sparisce, sparisce anche
-il suo contributo al saldo.
+Il saldo ferie/ROL (vista `leave_balances`) riflette sempre l'**ultimo cedolino
+registrato** (per periodo), non una somma: `payslips.ferie_balance`/`rol_balance`
+sono già il saldo residuo assoluto letto dal cedolino (i cedolini italiani riportano
+un riepilogo cumulativo Maturati/Goduti/Residui dall'assunzione, non un incremento
+mensile da sommare). Se elimini l'ultimo cedolino con "rollback", il saldo torna
+automaticamente a quello del cedolino precedente, perché la vista non è un
+contatore denormalizzato ma una query sempre calcolata al volo.
 
 ### 4.3 Reset totale del database (sicuro)
 
@@ -288,8 +291,10 @@ In **Impostazioni → Zona pericolosa**, il pulsante rosso "RESET TOTALE DATABAS
 un modal che richiede di digitare esattamente `CANCELLA TUTTO` prima di abilitare la
 conferma. Alla conferma, l'app chiama la funzione Postgres `purge_user_data()`, che
 cancella (in ordine sicuro rispetto ai vincoli di chiave esterna) tutti i cedolini, gli
-abbonamenti, le transazioni e i conti dell'utente corrente. **L'account di login
-(email/password) non viene toccato**: puoi continuare a usare l'app da zero.
+abbonamenti, le transazioni e i conti dell'utente corrente, e ricrea subito dopo il
+conto di default "Banca" (vuoto, saldo zero) — esattamente lo stato di un account
+appena registrato. **L'account di login (email/password) non viene toccato**: puoi
+continuare a usare l'app da zero, senza dover creare un conto a mano.
 
 Questa funzione è disponibile sia in Produzione sia in Test, proprio per permetterti
 di ripulire i dati di prova senza dover ricreare l'intero progetto Supabase.
@@ -342,9 +347,13 @@ Il job `pg_cron` `nightly-subscription-charge` esegue ogni notte alle **00:05**
 `charge_all_due_subscriptions(current_date)`, che per **ogni utente** e per ogni
 abbonamento attivo con `next_charge_date <= oggi`:
 
-1. Crea una transazione di spesa (`type = 'expense'`, `source = 'subscription'`).
-2. Avanza `next_charge_date` di un mese (mantenendo il giorno di fatturazione
-   originale), gestendo correttamente eventuali periodi di inattività del cron.
+1. Crea una transazione di spesa (`type = 'expense'`, `source = 'subscription'`) per
+   **ogni** ciclo di fatturazione scaduto, non solo il primo: se sono passati più mesi
+   da `next_charge_date` (es. un salto della Dev Toolbar di più mesi in un colpo solo,
+   o un periodo di inattività del cron), vengono registrati un addebito per novembre,
+   uno per dicembre, ecc. — esattamente come se li avessi simulati un mese alla volta.
+2. Avanza `next_charge_date` di un mese per ogni ciclo addebitato (mantenendo il
+   giorno di fatturazione originale), fino a superare la data corrente.
 
 Puoi verificare lo storico di esecuzione con:
 
@@ -357,7 +366,125 @@ select * from cron.job_run_details order by start_time desc limit 20;
 Disattivare un abbonamento (pulsante "disattiva" nella pagina Abbonamenti) imposta
 `is_active = false` senza eliminare la riga: lo storico degli addebiti passati resta
 intatto per i grafici di analytics, e l'automazione notturna lo ignora finché non
-viene riattivato.
+viene riattivato. Il pulsante "elimina" invece cancella definitivamente la riga.
+
+### 4.8 Categorie personalizzabili
+
+Le categorie di transazioni/abbonamenti sono gestite in una tabella dedicata
+(`categories`, separata per entrate/uscite), non hardcoded nel codice. Si aggiungono al
+volo dal form stesso (opzione "+ Nuova categoria...") oppure da **Impostazioni →
+Categorie**, dove si possono anche eliminare. Ogni nuovo proprietario riceve un set di
+categorie di default alla registrazione (stipendio, affitto, spesa, ecc.).
+
+### 4.9 Vista per conto in Finanza
+
+Nella pagina Finanza un selettore in alto permette di passare dalla "Vista generale"
+(tutti i conti aggregati) a un singolo conto: grafici e lista transazioni si filtrano
+di conseguenza, e il form "Nuova transazione" precompila automaticamente quel conto
+come conto di destinazione.
+
+### 4.10 Grafici con zoom (Dashboard)
+
+I grafici a barre (mensile) e a linee (andamento saldo) nella Dashboard supportano
+pan (trascinamento) e zoom (rotellina/pinch) tramite `chartjs-plugin-zoom`, utile con
+molti mesi di storico; un pulsante "Reset zoom" riporta alla vista completa.
+
+### 4.11 Layout responsive
+
+L'app usa una sidebar di navigazione a sinistra, sempre visibile quando la finestra è
+più larga che alta (desktop, tablet in orizzontale); quando è più alta che larga
+(smartphone in verticale) diventa un pannello a scomparsa aperto da un pulsante
+hamburger. La decisione si basa sulle dimensioni reali della finestra (non un
+breakpoint fisso), quindi si adatta anche ridimensionando una finestra desktop.
+
+### 4.12 Gestione smart delle ferie
+
+Nella pagina Cedolini, oltre al saldo attuale:
+
+- **Ritmo di maturazione rilevato automaticamente**: quando carichi un cedolino, l'app
+  cerca anche la data di assunzione ("DATA ASS.") e il maturato cumulativo ferie/ROL
+  dall'assunzione (colonna "Maturati" delle tabelle riepilogo). Da questi due dati
+  calcola il ritmo mensile REALE del tuo contratto (maturato ÷ mesi di anzianità) e lo
+  usa al posto della stima CCNL generica per tutte le proiezioni — non devi inserire
+  né scegliere nulla, arriva tutto dall'OCR dello stesso cedolino che carichi
+  normalmente. Se questi due dati non vengono trovati (es. cedolino con layout
+  diverso), l'app usa semplicemente la stima CCNL di default.
+- **Previsione a data scelta**: quante ferie/ore ROL avrai a una data futura (preset
+  rapidi: Natale, Capodanno, +3/+6/12 mesi, o una data qualsiasi) assumendo di non
+  consumarne nel frattempo.
+- **Ponti consigliati**: nei prossimi 15 mesi, quali brevi periodi di ferie a ridosso
+  di weekend/festività nazionali massimizzano i giorni liberi consecutivi (es. "1
+  giorno di ferie il 7 dicembre → 4 giorni liberi consecutivi"), con indicazione se il
+  saldo ferie proiettato a quella data sarà sufficiente a coprirli.
+
+### 4.13 Conto predefinito, trasferimenti e import estratto conto
+
+- **Conto "Banca" predefinito**: ogni nuovo proprietario riceve automaticamente un
+  conto chiamato "Banca" alla registrazione (e viene creato anche retroattivamente per
+  chi ha già un account, se non esiste già), così puoi registrare la prima transazione
+  o il primo cedolino senza dover prima creare un conto a mano.
+- **Trasferimento tra conti** (Finanza → "Trasferimento tra conti"): sposta denaro tra
+  due tuoi conti in un solo passaggio. Genera automaticamente una coppia di
+  transazioni collegate (uscita dal conto di origine, entrata su quello di
+  destinazione, stesso importo e data, categoria "trasferimento"), così i saldi di
+  entrambi i conti restano coerenti. Eliminando una delle due righe dalla lista
+  transazioni si elimina automaticamente anche l'altra.
+- **Categoria abbonamenti fissa**: un abbonamento è per definizione una spesa
+  ricorrente, quindi la sua categoria è sempre "abbonamenti" — non è più selezionabile
+  in creazione/modifica (niente più "abbonamento con categoria svago"), regola imposta
+  anche a livello di database come rete di sicurezza indipendente dal client.
+- **Import estratto conto** (Finanza → "Importa estratto conto"): carica l'export
+  della tua banca in Excel/CSV, oppure una foto/PDF dell'estratto conto (lettura OCR
+  client-side, stessa pipeline privacy-first usata per i cedolini), scegliendo il
+  conto di destinazione. Il riconoscimento di data/descrizione/importo/entrata-uscita
+  è euristico (ogni banca esporta con un layout diverso): il risultato è sempre una
+  tabella editabile — puoi correggere, ricategorizzare o escludere singole righe —
+  prima di importare in blocco le transazioni selezionate. Per i formati "DATA
+  SEGNO(D/A) IMPORTO VALUTA DESCRIZIONE" (comuni a diverse banche italiane) il segno
+  entrata/uscita viene letto direttamente dalla lettera D (Dare)/A (Avere), non
+  indovinato dalla descrizione.
+- **Categoria suggerita in base a parole chiave**: ogni riga importata riceve una
+  categoria suggerita cercando parole chiave nella causale/esercente (es.
+  "BAR"/"RISTORANTE" → svago, "CANONE"/"AFFITTO" → affitto, "SUPERSTORE"/"CONAD" →
+  spesa, "PETROLI"/"AUTOSTRADA" → trasporti, "FARMACIA"/"OTTICA" → salute,
+  "RIMBORSO" → rimborso), solo se quella categoria esiste già tra le tue. Se nessuna
+  parola chiave scatta (es. bollette luce/gas, ricariche di carte prepagate,
+  addebiti PayPal generici), la riga resta nella categoria generica "altro" — non
+  viene mai forzata su una categoria "a caso" solo perché compare per prima in
+  ordine alfabetico nella tua lista. Sempre e solo un punto di partenza:
+  correggibile riga per riga nella tabella di conferma, e restando modificabile
+  anche dopo l'import — vedi il punto successivo.
+- **Transazioni modificabili dopo il salvataggio**: nella lista transazioni di
+  Finanza, il pulsante "modifica" (assente per le righe di un trasferimento, che
+  restano una coppia collegata) apre la stessa riga in modifica — data, tipo,
+  categoria, importo, descrizione — senza dover eliminare e ricreare la
+  transazione. Utile soprattutto per correggere la categorizzazione automatica
+  dell'import estratto conto quando la parola chiave non basta o manca.
+- **Niente doppio conteggio di stipendi e abbonamenti già registrati**: due
+  controlli automatici, entrambi per **importo** (mai per nome dell'esercente/causale):
+  - *Stipendio*: lo stipendio viene tipicamente accreditato in banca il mese
+    successivo a quello di competenza del cedolino, quindi la transazione creata
+    confermando un cedolino usa una data provvisoria (la data di stampa del
+    cedolino stesso se l'OCR la trova — "Stampato dd/mm/yyyy" — altrimenti il
+    giorno 27 del mese di competenza). Se un'entrata dell'estratto conto coincide
+    per importo con il netto di un cedolino la cui transazione non ha ancora una
+    data confermata, la riga viene segnalata come possibile doppione: se la
+    selezioni, **non genera una nuova transazione**, aggiorna solo la data di
+    quella già esistente con quella reale del bonifico. Funziona anche
+    nell'ordine inverso (estratto conto importato prima del cedolino): confermando
+    il cedolino, l'app cerca una transazione di entrata già esistente con lo
+    stesso netto (non ancora collegata a nessun cedolino) e la riusa invece di
+    crearne una seconda.
+  - *Abbonamenti*: se un'uscita dell'estratto conto coincide per importo (ed è
+    entro una decina di giorni di data) con un addebito già registrato
+    dall'automazione notturna abbonamenti, viene segnalata come possibile
+    doppione allo stesso modo.
+  - In entrambi i casi la riga resta **sempre visibile in tabella con la sua
+    checkbox, ma deselezionata di default**, con una spiegazione in rosso sotto
+    la descrizione (es. "Cedolino luglio 2026 già caricato nel gestionale" o
+    "Spotify già presente nel gestionale"): sei sempre tu a decidere se
+    selezionarla (per correggere la data di un cedolino, o perché in realtà non
+    era un doppione).
 
 ---
 
@@ -411,10 +538,25 @@ npm run lint      # ESLint
 
 ---
 
-## 7. Parametri CCNL e disclaimer
+## 7. Modello dati ferie/ROL, parametri CCNL e disclaimer
 
-I calcoli di maturazione ferie/ROL (`src/lib/hr/ccnlTerziario.ts`) usano i seguenti
-parametri, coerenti con l'uso più comune nei cedolini del **CCNL Terziario,
+### 7.1 Saldo assoluto, non incremento
+
+Ogni cedolino salvato registra `ferie_balance`/`rol_balance`: il **saldo residuo
+assoluto** così come appare sul cedolino reale (i cedolini italiani riportano quasi
+sempre un riepilogo Maturati/Goduti/Residui cumulativo dall'assunzione, non "quanto
+è maturato questo mese"). Il saldo mostrato nell'app (vista `leave_balances`) è
+semplicemente il valore dell'**ultimo cedolino registrato** per periodo — non una
+somma di tutti i cedolini. Quando registri un nuovo cedolino, l'app pre-compila
+ferie/ROL con una stima ("ultimo saldo noto + maturazione mensile CCNL"), ma va
+sempre corretta guardando il valore reale sul documento, perché l'app non può sapere
+quante ferie/ROL hai effettivamente goduto nel frattempo.
+
+### 7.2 Parametri CCNL
+
+I calcoli di maturazione mensile stimata (`src/lib/hr/ccnlTerziario.ts`, usati per la
+proiezione time-travel e per pre-compilare il form di un nuovo cedolino) usano i
+seguenti parametri, coerenti con l'uso più comune nei cedolini del **CCNL Terziario,
 Distribuzione e Servizi** (tempo indeterminato, 14 mensilità):
 
 - **Ferie**: 26 giorni lavorativi annui → maturazione mensile ≈ **2,16 giorni**
@@ -424,10 +566,25 @@ Distribuzione e Servizi** (tempo indeterminato, 14 mensilità):
 
 ⚠️ **I CCNL di categoria fissano un monte ore/giorni annuo, ma il valore esatto può
 variare** in base al livello di inquadramento, alla contrattazione integrativa
-aziendale e agli accordi di secondo livello. Verifica sempre questi valori contro il
+aziendale e agli accordi di secondo livello — un cedolino reale usato per calibrare
+l'estrazione OCR di questo progetto mostrava, ad esempio, una maturazione ferie
+effettiva più alta di quella qui sopra. Verifica sempre questi valori contro il
 CCNL/cedolino reale della tua azienda. Se necessario, modifica **solo** le costanti
 in `CCNL_TERZIARIO` (`src/lib/hr/ccnlTerziario.ts`): tutto il resto dell'app le
 consuma senza bisogno di altre modifiche.
+
+### 7.3 Estrazione OCR di ferie/ROL da cedolini a tabella
+
+Molti software paghe italiani (es. Ranocchi Software, Zucchetti) stampano il
+cedolino come un modulo a tabella dove etichetta e valore possono finire lontani
+nel testo estratto "grezzo" da un PDF, anche se sono visivamente sulla stessa riga.
+`extractTextFromPdf` (`src/lib/ocr/parsePayslip.ts`) raggruppa gli elementi di testo
+per coordinata Y prima di cercare i pattern, così l'estrazione segue il layout
+visivo riga per riga invece dell'ordine (spesso diverso) del content stream del PDF.
+Per ferie/ROL, cerca il numero **più a destra** sulla riga dell'etichetta (o, se
+quella riga non ne ha, sulla riga immediatamente successiva): nelle tabelle
+Maturati/Goduti/Residui è tipicamente la colonna Residui quella più a destra, che è
+esattamente il saldo assoluto che questo modello dati si aspetta.
 
 L'estrazione OCR dei cedolini è euristica (basata su pattern regex comuni ai
 software paghe italiani) e va sempre verificata/corretta nel form di conferma prima

@@ -6,6 +6,12 @@ import { formatCurrency, formatDate, toISODate } from '@/lib/format';
 import { friendlyDbErrorMessage } from '@/lib/supabase/errors';
 import type { Account, Subscription } from '@/types/database.types';
 
+// Un abbonamento e' per definizione una spesa ricorrente: la categoria e'
+// sempre questa, non e' selezionabile dall'utente (niente "svago" o altro),
+// ed e' imposta anche lato database (vedi subscriptions_category_check in
+// schema.sql) come rete di sicurezza indipendente dal client.
+const SUBSCRIPTION_CATEGORY = 'abbonamenti';
+
 function nextChargeDateFor(billingDay: number, from: Date): string {
   const candidate = new Date(from.getFullYear(), from.getMonth(), billingDay);
   if (candidate < from) candidate.setMonth(candidate.getMonth() + 1);
@@ -26,7 +32,6 @@ export function SubscriptionsPanel({
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState('abbonamenti');
   const [billingDay, setBillingDay] = useState('1');
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
@@ -65,7 +70,7 @@ export function SubscriptionsPanel({
       user_id: user.id,
       name,
       amount: parseFloat(amount),
-      category,
+      category: SUBSCRIPTION_CATEGORY,
       account_id: accountId,
       billing_day: day,
       is_active: true,
@@ -147,22 +152,19 @@ export function SubscriptionsPanel({
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="label">Categoria</label>
-              <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} />
-            </div>
-            <div>
-              <label className="label">Conto di addebito</label>
-              <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <label className="label">Conto di addebito</label>
+            <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
           </div>
+          <p className="text-xs opacity-50">
+            Categoria: abbonamenti (fissa — un abbonamento è sempre una spesa ricorrente).
+          </p>
           {error && <p className="text-sm text-negative">{error}</p>}
 
           <button disabled={busy} className="btn-primary w-full text-xs">
@@ -202,7 +204,6 @@ function SubscriptionRow({
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(s.name);
   const [amount, setAmount] = useState(String(s.amount));
-  const [category, setCategory] = useState(s.category);
   const [billingDay, setBillingDay] = useState(String(s.billing_day));
   const [accountId, setAccountId] = useState(s.account_id);
   const [busy, setBusy] = useState(false);
@@ -211,7 +212,6 @@ function SubscriptionRow({
   const startEdit = () => {
     setName(s.name);
     setAmount(String(s.amount));
-    setCategory(s.category);
     setBillingDay(String(s.billing_day));
     setAccountId(s.account_id);
     setError(null);
@@ -228,7 +228,7 @@ function SubscriptionRow({
       .update({
         name,
         amount: parseFloat(amount),
-        category,
+        category: SUBSCRIPTION_CATEGORY,
         billing_day: parseInt(billingDay, 10),
         account_id: accountId,
       })
@@ -279,21 +279,15 @@ function SubscriptionRow({
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="label">Categoria</label>
-              <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} />
-            </div>
-            <div>
-              <label className="label">Conto di addebito</label>
-              <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <label className="label">Conto di addebito</label>
+            <select className="input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
           </div>
 
           {error && <p className="text-sm text-negative">{error}</p>}

@@ -42,8 +42,9 @@ drop policy if exists "app_settings_select_anyone" on public.app_settings;
 create policy "app_settings_select_anyone" on public.app_settings for select using (true);
 
 -- Trigger: al primo (e unico) signUp via Supabase Auth, marca l'owner come
--- registrato. security definer perche' deve scrivere su app_settings mentre
--- l'utente non ha ancora una sessione RLS-friendly durante il signUp stesso.
+-- registrato e semina le categorie di default (entrata/uscita). security
+-- definer perche' deve scrivere su app_settings/categories mentre l'utente
+-- non ha ancora una sessione RLS-friendly durante il signUp stesso.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -52,6 +53,29 @@ set search_path = public
 as $$
 begin
   update public.app_settings set owner_registered = true where id = true;
+
+  insert into public.categories (user_id, name, type)
+  values
+    (new.id, 'stipendio', 'income'),
+    (new.id, 'bonus', 'income'),
+    (new.id, 'rimborso', 'income'),
+    (new.id, 'altro', 'income'),
+    (new.id, 'affitto', 'expense'),
+    (new.id, 'spesa', 'expense'),
+    (new.id, 'trasporti', 'expense'),
+    (new.id, 'salute', 'expense'),
+    (new.id, 'svago', 'expense'),
+    (new.id, 'abbonamenti', 'expense'),
+    (new.id, 'altro', 'expense')
+  on conflict (user_id, type, name) do nothing;
+
+  -- Conto predefinito "Banca": l'utente ha sempre almeno un conto pronto
+  -- all'uso subito dopo la registrazione, senza doverne creare uno a mano
+  -- prima di poter registrare la prima transazione o il primo cedolino.
+  insert into public.accounts (user_id, name, type, opening_balance, current_balance)
+  values (new.id, 'Banca', 'checking', 0, 0)
+  on conflict (user_id, name) do nothing;
+
   return new;
 end;
 $$;
@@ -86,9 +110,21 @@ create table if not exists public.transactions (
   category text not null default 'altro',
   description text,
   occurred_on date not null default current_date,
-  source text not null default 'manual' check (source in ('manual', 'payslip', 'subscription')),
+  source text not null default 'manual' check (source in ('manual', 'payslip', 'subscription', 'transfer', 'statement_import')),
+  -- Le due righe (uscita sul conto di origine, entrata su quello di
+  -- destinazione) generate da un trasferimento tra conti condividono questo
+  -- id, cosi' si possono riconoscere/eliminare insieme (vedi create_transfer
+  -- / delete_transfer piu' sotto). NULL per transazioni normali.
+  transfer_group_id uuid,
   created_at timestamptz not null default now()
 );
+
+-- Migrazione da versioni precedenti: allarga il vincolo su source e aggiunge
+-- transfer_group_id se mancano (no-op su un'installazione nuova).
+alter table public.transactions add column if not exists transfer_group_id uuid;
+alter table public.transactions drop constraint if exists transactions_source_check;
+alter table public.transactions add constraint transactions_source_check
+  check (source in ('manual', 'payslip', 'subscription', 'transfer', 'statement_import'));
 
 create table if not exists public.payslips (
   id uuid primary key default gen_random_uuid(),
@@ -98,15 +134,72 @@ create table if not exists public.payslips (
   gross numeric(12,2),
   net numeric(12,2) not null check (net >= 0),
   mensilita smallint not null default 14,
-  ferie_accrued numeric(6,2) not null default 0,
-  rol_accrued numeric(6,2) not null default 0,
+  -- Saldo ASSOLUTO letto dal cedolino a questa data (es. "residui" nel
+  -- riquadro ferie/ROL del cedolino), NON un incremento da sommare ai
+  -- cedolini precedenti: e' cosi' che i cedolini italiani riportano questi
+  -- dati (Maturati/Goduti/Residui cumulativi dall'assunzione), non come
+  -- maturazione del singolo mese. Vedi vista leave_balances piu' sotto.
+  ferie_balance numeric(6,2) not null default 0,
+  rol_balance numeric(6,2) not null default 0,
+  -- Ritmo di maturazione mensile (gg/mese, h/mese) rilevato automaticamente
+  -- dal cedolino: data assunzione + maturato cumulativo indicati sul
+  -- documento stesso, letti via OCR (vedi parsePayslip.ts), da cui si
+  -- ricava "maturato cumulativo / mesi di anzianita'". NULL se l'OCR non e'
+  -- riuscito a rilevarli (es. dati inseriti a mano): l'app in quel caso usa
+  -- come stima di default le costanti CCNL_TERZIARIO.
+  ferie_monthly_rate numeric(6,3),
+  rol_monthly_rate numeric(6,3),
   account_id uuid not null references public.accounts(id) on delete cascade,
   transaction_id uuid references public.transactions(id) on delete set null,
+  -- True quando la transazione collegata (transaction_id) riporta gia' la
+  -- data REALE di accredito in banca, non piu' l'approssimazione usata al
+  -- momento della conferma del cedolino (giorno 27 del mese di competenza,
+  -- perche' lo stipendio arriva tipicamente il mese successivo). Diventa
+  -- true in uno di due modi: (a) importando l'estratto conto che contiene
+  -- l'accredito reale, la data della transazione viene corretta con quella
+  -- del bonifico invece di creare una seconda transazione duplicata; (b) se
+  -- l'estratto conto viene caricato PRIMA del cedolino, la conferma del
+  -- cedolino trova e riusa quella transazione (stesso importo netto, non
+  -- ancora collegata a nessun cedolino) invece di crearne una nuova. Il
+  -- match e' sempre per importo (netto), mai per nome della causale/datore
+  -- di lavoro. Vedi StatementImporter.tsx e PayslipConfirmForm.tsx.
+  salary_date_confirmed boolean not null default false,
   raw_ocr_text text,
   notes text,
   created_at timestamptz not null default now(),
   unique (user_id, period_year, period_month)
 );
+
+alter table public.payslips add column if not exists ferie_monthly_rate numeric(6,3);
+alter table public.payslips add column if not exists rol_monthly_rate numeric(6,3);
+alter table public.payslips add column if not exists salary_date_confirmed boolean not null default false;
+
+-- Migrazione da versioni precedenti dello schema (colonne rinominate da
+-- ferie_accrued/rol_accrued, che modellavano un incremento mensile da
+-- sommare, a ferie_balance/rol_balance, il saldo assoluto come nei cedolini
+-- reali). No-op su un'installazione nuova (le colonne vecchie non esistono).
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'payslips' and column_name = 'ferie_accrued'
+  ) and not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'payslips' and column_name = 'ferie_balance'
+  ) then
+    alter table public.payslips rename column ferie_accrued to ferie_balance;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'payslips' and column_name = 'rol_accrued'
+  ) and not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'payslips' and column_name = 'rol_balance'
+  ) then
+    alter table public.payslips rename column rol_accrued to rol_balance;
+  end if;
+end $$;
 
 create table if not exists public.subscriptions (
   id uuid primary key default gen_random_uuid(),
@@ -122,11 +215,60 @@ create table if not exists public.subscriptions (
   created_at timestamptz not null default now()
 );
 
+-- Un abbonamento e' per definizione una spesa ricorrente: la categoria e'
+-- sempre "abbonamenti" (mai scelta libera come "svago"), sia lato client
+-- (SubscriptionsPanel non mostra piu' un selettore categoria) sia qui, come
+-- rete di sicurezza indipendente dal client. Corregge prima le eventuali
+-- righe esistenti con categoria diversa, cosi' il vincolo non fallisce su
+-- un'installazione gia' in uso.
+update public.subscriptions set category = 'abbonamenti' where category <> 'abbonamenti';
+alter table public.subscriptions drop constraint if exists subscriptions_category_check;
+alter table public.subscriptions add constraint subscriptions_category_check check (category = 'abbonamenti');
+
+-- Categorie personalizzabili di transazioni/abbonamenti, separate per
+-- entrata/uscita. `transactions.category`/`subscriptions.category` restano
+-- semplici colonne testo (non FK): questa tabella serve a popolare le scelte
+-- nei form e a permettere di aggiungerne di nuove, senza dover migrare le
+-- righe esistenti se una categoria viene rinominata o rimossa altrove.
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  type text not null check (type in ('income', 'expense')),
+  created_at timestamptz not null default now(),
+  unique (user_id, type, name)
+);
+
+-- Semina le categorie di default anche per utenti gia' esistenti (il
+-- trigger handle_new_user() copre solo i signUp futuri). Idempotente.
+insert into public.categories (user_id, name, type)
+select u.id, c.name, c.type
+from auth.users u
+cross join (
+  values
+    ('stipendio', 'income'), ('bonus', 'income'), ('rimborso', 'income'), ('altro', 'income'),
+    ('affitto', 'expense'), ('spesa', 'expense'), ('trasporti', 'expense'), ('salute', 'expense'),
+    ('svago', 'expense'), ('abbonamenti', 'expense'), ('altro', 'expense')
+) as c(name, type)
+on conflict (user_id, type, name) do nothing;
+
+-- Conto predefinito "Banca" anche per utenti gia' esistenti (il trigger
+-- handle_new_user() copre solo i signUp futuri). Idempotente: salta gli
+-- utenti che hanno gia' un conto con questo nome.
+insert into public.accounts (user_id, name, type, opening_balance, current_balance)
+select u.id, 'Banca', 'checking', 0, 0
+from auth.users u
+where not exists (
+  select 1 from public.accounts a where a.user_id = u.id and a.name = 'Banca'
+);
+
 create index if not exists idx_transactions_user on public.transactions(user_id, occurred_on desc);
 create index if not exists idx_transactions_account on public.transactions(account_id);
+create index if not exists idx_transactions_transfer_group on public.transactions(transfer_group_id) where transfer_group_id is not null;
 create index if not exists idx_payslips_user on public.payslips(user_id, period_year, period_month);
 create index if not exists idx_subscriptions_user on public.subscriptions(user_id);
 create index if not exists idx_subscriptions_due on public.subscriptions(next_charge_date) where is_active;
+create index if not exists idx_categories_user_type on public.categories(user_id, type);
 
 -- Nomi univoci per utente: niente due conti (o due abbonamenti) con lo
 -- stesso nome per lo stesso proprietario. Un indice UNIQUE (non una CHECK)
@@ -145,14 +287,21 @@ create unique index if not exists ux_subscriptions_user_name on public.subscript
 -- ------------------------------------------------------------------
 -- security_invoker: la vista applica l'RLS della tabella sottostante rispetto
 -- all'utente che la interroga (richiede Postgres 15+, standard su Supabase).
+--
+-- Il saldo e' quello dell'ULTIMO cedolino registrato (per periodo), non una
+-- somma: ferie_balance/rol_balance sono gia' saldi assoluti letti dal
+-- cedolino stesso (vedi commento sulla tabella payslips), quindi il cedolino
+-- piu' recente e' gia' la fonte di verita' piu' aggiornata.
 create or replace view public.leave_balances
   with (security_invoker = true) as
-select
+select distinct on (user_id)
   user_id,
-  coalesce(sum(ferie_accrued), 0)::numeric(8,2) as ferie_balance,
-  coalesce(sum(rol_accrued), 0)::numeric(8,2) as rol_balance
+  ferie_balance::numeric(8,2) as ferie_balance,
+  rol_balance::numeric(8,2) as rol_balance,
+  ferie_monthly_rate,
+  rol_monthly_rate
 from public.payslips
-group by user_id;
+order by user_id, period_year desc, period_month desc, created_at desc;
 
 
 -- ------------------------------------------------------------------
@@ -199,6 +348,16 @@ create policy "subscriptions_insert_own" on public.subscriptions for insert with
 create policy "subscriptions_update_own" on public.subscriptions for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create policy "subscriptions_delete_own" on public.subscriptions for delete using (auth.uid() = user_id);
 
+alter table public.categories enable row level security;
+drop policy if exists "categories_select_own" on public.categories;
+drop policy if exists "categories_insert_own" on public.categories;
+drop policy if exists "categories_update_own" on public.categories;
+drop policy if exists "categories_delete_own" on public.categories;
+create policy "categories_select_own" on public.categories for select using (auth.uid() = user_id);
+create policy "categories_insert_own" on public.categories for insert with check (auth.uid() = user_id);
+create policy "categories_update_own" on public.categories for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "categories_delete_own" on public.categories for delete using (auth.uid() = user_id);
+
 
 -- ------------------------------------------------------------------
 -- 5. GRANT (privilegi SQL di base, indipendenti dalle policy RLS sopra)
@@ -217,6 +376,7 @@ grant select, insert, update, delete on public.accounts to authenticated;
 grant select, insert, update, delete on public.transactions to authenticated;
 grant select, insert, update, delete on public.payslips to authenticated;
 grant select, insert, update, delete on public.subscriptions to authenticated;
+grant select, insert, update, delete on public.categories to authenticated;
 -- app_settings: letto anche da utenti anonimi (schermate /login e /setup,
 -- prima ancora di autenticarsi) per capire se mostrare Login o Setup.
 grant select on public.app_settings to anon, authenticated;
@@ -307,6 +467,79 @@ grant execute on function public.rollback_payslip(uuid) to authenticated;
 
 
 -- ------------------------------------------------------------------
+-- 7b. FUNZIONE: Trasferimento tra conti
+-- ------------------------------------------------------------------
+-- Un trasferimento e' modellato come una coppia di transazioni normali
+-- (uscita dal conto di origine, entrata su quello di destinazione, stesso
+-- importo, stessa data) cosi' che il saldo di entrambi i conti resti
+-- corretto tramite il trigger trg_transactions_balance_iud gia' esistente,
+-- senza bisogno di logica di calcolo saldo separata. transfer_group_id lega
+-- le due righe per poterle riconoscere e cancellare insieme.
+create or replace function public.create_transfer(
+  p_from_account uuid,
+  p_to_account uuid,
+  p_amount numeric,
+  p_occurred_on date default current_date,
+  p_description text default null
+)
+returns uuid
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_group_id uuid := gen_random_uuid();
+  v_from_name text;
+  v_to_name text;
+begin
+  if p_from_account = p_to_account then
+    raise exception 'Il conto di origine e il conto di destinazione devono essere diversi';
+  end if;
+  if p_amount is null or p_amount <= 0 then
+    raise exception 'L''importo del trasferimento deve essere positivo';
+  end if;
+
+  select name into v_from_name from public.accounts where id = p_from_account and user_id = auth.uid();
+  if not found then
+    raise exception 'Conto di origine non trovato';
+  end if;
+
+  select name into v_to_name from public.accounts where id = p_to_account and user_id = auth.uid();
+  if not found then
+    raise exception 'Conto di destinazione non trovato';
+  end if;
+
+  insert into public.transactions
+    (user_id, account_id, type, amount, category, description, occurred_on, source, transfer_group_id)
+  values
+    (auth.uid(), p_from_account, 'expense', p_amount, 'trasferimento',
+     coalesce(nullif(p_description, ''), 'Trasferimento a ' || v_to_name), p_occurred_on, 'transfer', v_group_id),
+    (auth.uid(), p_to_account, 'income', p_amount, 'trasferimento',
+     coalesce(nullif(p_description, ''), 'Trasferimento da ' || v_from_name), p_occurred_on, 'transfer', v_group_id);
+
+  return v_group_id;
+end;
+$$;
+
+grant execute on function public.create_transfer(uuid, uuid, numeric, date, text) to authenticated;
+
+-- Elimina entrambe le righe di un trasferimento in un colpo solo (usata al
+-- posto della semplice DELETE su una singola transazione, cosi' l'utente non
+-- si ritrova con una sola gamba del trasferimento e un saldo incoerente).
+create or replace function public.delete_transfer(p_transfer_group_id uuid)
+returns void
+language sql
+security invoker
+set search_path = public
+as $$
+  delete from public.transactions
+  where transfer_group_id = p_transfer_group_id and user_id = auth.uid();
+$$;
+
+grant execute on function public.delete_transfer(uuid) to authenticated;
+
+
+-- ------------------------------------------------------------------
 -- 8. FUNZIONE: Reset totale dati utente (RESET TOTALE DATABASE)
 -- ------------------------------------------------------------------
 create or replace function public.purge_user_data()
@@ -320,6 +553,13 @@ begin
   delete from public.subscriptions where user_id = auth.uid();
   delete from public.transactions where user_id = auth.uid();
   delete from public.accounts where user_id = auth.uid();
+
+  -- Il reset riporta l'utente esattamente allo stato di un account appena
+  -- registrato (vedi handle_new_user()): un solo conto di default "Banca",
+  -- vuoto, cosi' l'app resta subito utilizzabile senza dover creare un
+  -- conto a mano dopo ogni reset.
+  insert into public.accounts (user_id, name, type, opening_balance, current_balance)
+  values (auth.uid(), 'Banca', 'checking', 0, 0);
 end;
 $$;
 
@@ -372,9 +612,14 @@ grant execute on function public.delete_own_account() to authenticated;
 -- 10. ADDEBITO ABBONAMENTI (automazione notturna + simulazione da Dev Toolbar)
 -- ------------------------------------------------------------------
 -- Funzione interna condivisa: addebita gli abbonamenti attivi e scaduti di
--- UN utente specifico, alla data "as_of". Avanza next_charge_date di 1 mese
--- (mantenendo il giorno di fatturazione originale) fino a quando non supera
--- as_of, per gestire correttamente eventuali periodi di inattivita' del cron.
+-- UN utente specifico, alla data "as_of". Se sono passati piu' cicli di
+-- fatturazione da next_charge_date (es. un salto temporale di piu' mesi
+-- dalla Dev Toolbar, o un cron rimasto fermo per settimane), registra UNA
+-- transazione per CIASCUN ciclo scaduto, non solo la prima: la versione
+-- precedente avanzava next_charge_date fino a superare as_of ma inseriva
+-- una sola transazione, "saltando" silenziosamente gli addebiti intermedi
+-- (es. da next_charge_date = 7 novembre, un salto diretto al 10 dicembre
+-- addebitava solo novembre invece di novembre E dicembre).
 create or replace function public._charge_subscriptions_for_user(p_user_id uuid, p_as_of date)
 returns int
 language plpgsql
@@ -383,29 +628,27 @@ set search_path = public
 as $$
 declare
   v_sub record;
-  v_new_account_id uuid;
+  v_charge_date date;
   v_charged_count int := 0;
-  v_next date;
 begin
   for v_sub in
     select * from public.subscriptions
     where user_id = p_user_id and is_active = true and next_charge_date <= p_as_of
     for update
   loop
-    insert into public.transactions (user_id, account_id, type, amount, category, description, occurred_on, source)
-    values (v_sub.user_id, v_sub.account_id, 'expense', v_sub.amount, v_sub.category,
-            'Addebito automatico abbonamento: ' || v_sub.name, v_sub.next_charge_date, 'subscription');
+    v_charge_date := v_sub.next_charge_date;
+    while v_charge_date <= p_as_of loop
+      insert into public.transactions (user_id, account_id, type, amount, category, description, occurred_on, source)
+      values (v_sub.user_id, v_sub.account_id, 'expense', v_sub.amount, v_sub.category,
+              'Addebito automatico abbonamento: ' || v_sub.name, v_charge_date, 'subscription');
 
-    v_next := v_sub.next_charge_date;
-    while v_next <= p_as_of loop
-      v_next := (v_next + interval '1 month')::date;
+      v_charged_count := v_charged_count + 1;
+      v_charge_date := (v_charge_date + interval '1 month')::date;
     end loop;
 
     update public.subscriptions
-    set next_charge_date = v_next, last_charged_at = p_as_of
+    set next_charge_date = v_charge_date, last_charged_at = p_as_of
     where id = v_sub.id;
-
-    v_charged_count := v_charged_count + 1;
   end loop;
 
   return v_charged_count;

@@ -51,7 +51,8 @@ export function ResetDatabaseButton() {
               <>
                 <p className="text-sm text-positive mb-4">
                   Tutti i dati (cedolini, transazioni, abbonamenti, conti) sono stati eliminati.
-                  L&apos;account di login resta attivo.
+                  L&apos;account di login resta attivo, ed è stato ricreato il conto di default
+                  &quot;Banca&quot;, vuoto — esattamente come al primo accesso.
                 </p>
                 <button onClick={() => { handleClose(); window.location.reload(); }} className="btn-primary w-full">
                   Chiudi
@@ -61,8 +62,9 @@ export function ResetDatabaseButton() {
               <>
                 <p className="text-sm mb-3">
                   Questa azione elimina <strong>irreversibilmente</strong> tutti i cedolini, le
-                  transazioni, gli abbonamenti e i conti dell&apos;account corrente. L&apos;accesso
-                  (email/password) NON viene cancellato.
+                  transazioni, gli abbonamenti e i conti dell&apos;account corrente, e ricrea da
+                  zero il conto di default &quot;Banca&quot; (vuoto). L&apos;accesso (email/password)
+                  NON viene cancellato.
                 </p>
                 <p className="text-sm mb-1">
                   Per confermare, digita esattamente <code className="font-mono font-bold">{CONFIRM_PHRASE}</code>:
