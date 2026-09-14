@@ -442,7 +442,19 @@ Nella pagina Cedolini, oltre al saldo attuale:
   prima di importare in blocco le transazioni selezionate. Per i formati "DATA
   SEGNO(D/A) IMPORTO VALUTA DESCRIZIONE" (comuni a diverse banche italiane) il segno
   entrata/uscita viene letto direttamente dalla lettera D (Dare)/A (Avere), non
-  indovinato dalla descrizione.
+  indovinato dalla descrizione. Ogni riga riceve anche una categoria suggerita in
+  base a parole chiave nella causale/esercente (es. "BAR"/"RISTORANTE" → svago,
+  "CANONE"/"AFFITTO" → affitto, "SUPERSTORE"/"CONAD" → spesa, "PETROLI"/"AUTOSTRADA"
+  → trasporti, "FARMACIA"/"OTTICA" → salute, "RIMBORSO" → rimborso) solo se quella
+  categoria esiste già tra le tue; altrimenti resta il default generico. È sempre e
+  solo un punto di partenza: correggibile riga per riga nella tabella di conferma, e
+  restando modificabile anche dopo l'import — vedi il punto successivo.
+- **Transazioni modificabili dopo il salvataggio**: nella lista transazioni di
+  Finanza, il pulsante "modifica" (assente per le righe di un trasferimento, che
+  restano una coppia collegata) apre la stessa riga in modifica — data, tipo,
+  categoria, importo, descrizione — senza dover eliminare e ricreare la
+  transazione. Utile soprattutto per correggere la categorizzazione automatica
+  dell'import estratto conto quando la parola chiave non basta o manca.
 - **Niente doppio conteggio dello stipendio** (cedolino + estratto conto): lo
   stipendio viene tipicamente accreditato in banca il mese successivo a quello di
   competenza del cedolino (es. cedolino di luglio, bonifico ricevuto ai primi di

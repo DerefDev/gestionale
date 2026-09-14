@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { extractText } from '@/lib/ocr/parsePayslip';
 import { parseStatementExcel, parseStatementText, type ParsedStatementRow } from '@/lib/statements/parseStatement';
+import { guessCategoryFromDescription } from '@/lib/statements/categorize';
 import { formatMonthYear } from '@/lib/format';
 import { CategorySelect } from './CategorySelect';
 import type { Account, Category, TransactionType } from '@/types/database.types';
@@ -112,7 +113,10 @@ export function StatementImporter({
           return {
             ...r,
             included: true,
-            category: reconcile ? 'stipendio' : defaultCategoryFor(r.type, categories),
+            category:
+              reconcile != null
+                ? 'stipendio'
+                : (guessCategoryFromDescription(r.description, r.type, categories) ?? defaultCategoryFor(r.type, categories)),
             reconcile,
           };
         })
