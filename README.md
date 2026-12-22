@@ -174,8 +174,8 @@ Per **ciascuno** dei due progetti:
 Incolla questi valori nei rispettivi file locali (copiati dai template):
 
 ```bash
-cp .env.production.example .env.production   # per il progetto PROD
-cp .env.development.example .env.development  # per il progetto TEST
+cp .env.production.example .env.production    # per il progetto PROD
+cp .env.development.example .env.development   # per il progetto TEST
 ```
 
 ---
